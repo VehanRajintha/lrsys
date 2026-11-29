@@ -14,6 +14,12 @@ export async function GET(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized: Session required.' }, { status: 401 });
     }
+    if (session.role !== 'IC') {
+      return NextResponse.json(
+        { error: 'Forbidden: Flagged declarations export is restricted to Inspector of Customs (IC) role.' },
+        { status: 403 }
+      );
+    }
 
     const { searchParams } = new URL(request.url);
     const dateParam = searchParams.get('date')?.trim();
@@ -53,11 +59,17 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Strictly evaluate & retain ONLY Flagged entries (Consignee Matched OR Consignee + Declarant Matched)
+    // Strictly evaluate & retain ONLY Flagged entries (Consignee Matched OR Consignee + Declarant Matched, excluding IC-unflagged)
     let flaggedRecords = records
       .map((r) => ({
         ...r,
-        tallyFlag: r.tallyFlag || evaluateCusDecTallyFlag(r.consigneeName, r.declarantName),
+        tallyFlag:
+          r.tallyFlag ||
+          evaluateCusDecTallyFlag(r.consigneeName, r.declarantName, {
+            unflagged: r.tallyUnflagged,
+            unflaggedBy: r.tallyUnflaggedBy,
+            unflaggedAt: r.tallyUnflaggedAt,
+          }),
       }))
       .filter((r) => r.tallyFlag?.isFlagged);
 

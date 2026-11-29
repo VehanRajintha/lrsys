@@ -29,11 +29,15 @@ export async function generateFlaggedCusDecExcel(
   records: CusDecRecord[],
   options?: { dateLabel?: string; searchLabel?: string }
 ): Promise<Buffer> {
-  // Always recompute / guarantee up-to-date flag state
+  // Always recompute / guarantee up-to-date flag state (excluding IC-unflagged entries)
   const enriched = records
     .map((r) => ({
       ...r,
-      tallyFlag: evaluateCusDecTallyFlag(r.consigneeName, r.declarantName),
+      tallyFlag: evaluateCusDecTallyFlag(r.consigneeName, r.declarantName, {
+        unflagged: r.tallyUnflagged,
+        unflaggedBy: r.tallyUnflaggedBy,
+        unflaggedAt: r.tallyUnflaggedAt,
+      }),
     }))
     .filter((r) => r.tallyFlag?.isFlagged);
 

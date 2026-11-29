@@ -444,7 +444,13 @@ export async function updateRecord(id: string, updates: Partial<CusDecRecord>): 
   const idx = recordsCache.findIndex(r => r.id === id);
   if (idx >= 0) {
     const current = recordsCache[idx];
-    const { tallyFlag: _ignoredFlag, ...cleanUpdates } = updates;
+    const {
+      tallyFlag: _ignoredFlag,
+      tallyUnflagged: _ignoredUnflagged,
+      tallyUnflaggedBy: _ignoredUnflaggedBy,
+      tallyUnflaggedAt: _ignoredUnflaggedAt,
+      ...cleanUpdates
+    } = updates;
     recordsCache[idx] = {
       ...current,
       ...cleanUpdates,
@@ -464,6 +470,59 @@ export async function updateRecord(id: string, updates: Partial<CusDecRecord>): 
     return attachTallyFlagToRecord(recordsCache[idx]);
   }
   return null;
+}
+
+/**
+ * Persist explicit Tally unflag / re-flag state on a record (IC role only, checked by route).
+ * Does not alter verification status or manualCorrection.
+ */
+export async function setRecordTallyUnflagged(
+  id: string,
+  unflagged: boolean,
+  actorName?: string
+): Promise<CusDecRecord | null> {
+  const idx = recordsCache.findIndex(r => r.id === id);
+  if (idx < 0) return null;
+
+  const current = recordsCache[idx];
+  const now = new Date().toISOString();
+  recordsCache[idx] = {
+    ...current,
+    tallyUnflagged: unflagged,
+    tallyUnflaggedBy: unflagged ? (actorName || 'IC Officer') : undefined,
+    tallyUnflaggedAt: unflagged ? now : undefined,
+    updatedAt: now,
+  };
+  flushRecordsSync();
+
+  return attachTallyFlagToRecord(recordsCache[idx]);
+}
+
+export async function setBulkTallyUnflagged(
+  ids: string[],
+  unflagged: boolean,
+  actorName?: string
+): Promise<number> {
+  const idSet = new Set(ids);
+  const now = new Date().toISOString();
+  let updatedCount = 0;
+
+  recordsCache = recordsCache.map((r) => {
+    if (!idSet.has(r.id)) return r;
+    updatedCount++;
+    return {
+      ...r,
+      tallyUnflagged: unflagged,
+      tallyUnflaggedBy: unflagged ? (actorName || 'IC Officer') : undefined,
+      tallyUnflaggedAt: unflagged ? now : undefined,
+      updatedAt: now,
+    };
+  });
+
+  if (updatedCount > 0) {
+    flushRecordsSync();
+  }
+  return updatedCount;
 }
 
 export async function deleteRecord(id: string): Promise<boolean> {
