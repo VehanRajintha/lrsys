@@ -206,6 +206,14 @@ export default function LrsysPortal() {
     if (!isICRole) {
       setIsStampAscending(false);
       setIsMissingAuditModalOpen(false);
+      setIsTallyFlagEnabled(false);
+      setIsFlaggedOnlyFilter(false);
+      setFlagTierFilter('ALL');
+      setOrgRegistryMeta(null);
+      setOrgRegistryPreview([]);
+      orgDialogRef.current?.close();
+    } else {
+      fetchOrganizationRegistry();
     }
   }, [isICRole]);
 
@@ -651,7 +659,6 @@ export default function LrsysPortal() {
     applyTheme(savedTheme);
 
     fetchRecords();
-    fetchOrganizationRegistry();
     fetchSettings();
     fetchSystemInfo();
     fetchStorageStats();
@@ -825,6 +832,7 @@ export default function LrsysPortal() {
   };
 
   const fetchOrganizationRegistry = async (search = '') => {
+    if (!isICRole) return;
     try {
       const q = search ? `?q=${encodeURIComponent(search)}&limit=50` : '?limit=50';
       const res = await fetch(`/api/organizations${q}`, { cache: 'no-store' });
@@ -835,6 +843,61 @@ export default function LrsysPortal() {
       }
     } catch (err) {
       console.error('Failed to load organization registry metadata:', err);
+    }
+  };
+
+  const handleToggleRecordUnflag = async (record: CusDecRecord, unflagged: boolean) => {
+    if (!isICRole) {
+      showToast('Action Restricted', 'warning', 'Only Inspector of Customs (IC) role can unflag or re-flag CusDec entries.');
+      return;
+    }
+    try {
+      const res = await fetch(`/api/records/${record.id}/unflag`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ unflagged }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to update flag state');
+      }
+      if (data.record) {
+        setRecords(prev => prev.map(r => (r.id === record.id ? data.record : r)));
+        setSelectedRecord(prev => (prev?.id === record.id ? data.record : prev));
+      } else {
+        await fetchRecords(false);
+      }
+      showToast(
+        unflagged ? 'CusDec Entry Unflagged' : 'CusDec Flag Restored',
+        unflagged ? 'info' : 'success',
+        `#${record.greenStampNumber || record.customsRefNumber} • ${record.consigneeName}`
+      );
+    } catch (err: any) {
+      showToast('Flag Update Failed', 'error', err.message);
+    }
+  };
+
+  const handleBulkUnflag = async (unflagged: boolean) => {
+    if (!isICRole || selectedRowIds.size === 0) return;
+    const ids = Array.from(selectedRowIds);
+    try {
+      const res = await fetch('/api/records/unflag-bulk', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, unflagged }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Bulk unflag failed');
+      }
+      await fetchRecords(false);
+      setSelectedRowIds(new Set());
+      showToast(
+        unflagged ? `Unflagged ${data.count} CusDec(s)` : `Restored flags on ${data.count} CusDec(s)`,
+        'success'
+      );
+    } catch (err: any) {
+      showToast('Bulk Flag Update Failed', 'error', err.message);
     }
   };
 
@@ -1052,7 +1115,7 @@ export default function LrsysPortal() {
         const dTin = (r.declarantTIN || '').toLowerCase();
         const filename = (r.filename || '').toLowerCase();
         const origName = (r.originalName || '').toLowerCase();
-        const matchedOrg = (r.tallyFlag?.matchedConsigneeOrg || '').toLowerCase();
+        const matchedOrg = isICRole ? (r.tallyFlag?.matchedConsigneeOrg || '').toLowerCase() : '';
 
         const corpus = `${stamp} ${ref} ${consignee} ${declarant} ${bl} ${goods} ${date} ${cTin} ${dTin} ${filename} ${origName} ${matchedOrg}`;
         const matchesAll = tokens.every(token => corpus.includes(token));
@@ -1063,11 +1126,23 @@ export default function LrsysPortal() {
     });
   }, [records, filter, deferredSearchTerm, duplicateIdSet, selectedDate]);
 
-  // Live Registry Flagging Summary across active view
+  // Live Registry Flagging Summary across active view (IC role only)
   const tallyFlagMetrics = useMemo(() => {
+    if (!isICRole) {
+      return {
+        flaggedCount: 0,
+        bothCount: 0,
+        consigneeOnlyCount: 0,
+        unflaggedCount: 0,
+        declarantOnlyExcludedCount: 0,
+        activeExportCount: 0,
+      };
+    }
+
     let flaggedCount = 0;
     let bothCount = 0;
     let consigneeOnlyCount = 0;
+    let unflaggedCount = 0;
     let declarantOnlyExcludedCount = 0;
 
     for (const r of baseScopedRecords) {
@@ -1078,6 +1153,8 @@ export default function LrsysPortal() {
         } else {
           consigneeOnlyCount++;
         }
+      } else if (r.tallyFlag?.unflagged) {
+        unflaggedCount++;
       } else if (r.tallyFlag?.declarantMatched) {
         declarantOnlyExcludedCount++;
       }
@@ -1094,10 +1171,11 @@ export default function LrsysPortal() {
       flaggedCount,
       bothCount,
       consigneeOnlyCount,
+      unflaggedCount,
       declarantOnlyExcludedCount,
       activeExportCount,
     };
-  }, [baseScopedRecords, flagTierFilter]);
+  }, [baseScopedRecords, flagTierFilter, isICRole]);
 
   const buildFlaggedExportUrl = useCallback(() => {
     const params = new URLSearchParams();
@@ -1111,7 +1189,7 @@ export default function LrsysPortal() {
 
   const filteredRecords = useMemo(() => {
     const list =
-      isTallyFlagEnabled && isFlaggedOnlyFilter
+      isICRole && isTallyFlagEnabled && isFlaggedOnlyFilter
         ? baseScopedRecords.filter(r => {
             if (!r.tallyFlag?.isFlagged) return false;
             if (flagTierFilter !== 'ALL' && r.tallyFlag.matchType !== flagTierFilter) return false;
@@ -3316,6 +3394,7 @@ export default function LrsysPortal() {
             <StatisticsAnalyticsDeck
               records={records}
               stats={ledgerStats}
+              isICRole={isICRole}
               onNavigateToDeclarations={() => setActiveSection('ocr')}
             />
           )}
@@ -3744,98 +3823,120 @@ export default function LrsysPortal() {
                         </a>
                       </Button>
 
-                      {/* Organization Registry Tally Toggle Button */}
-                      <button
-                        type="button"
-                        aria-pressed={isTallyFlagEnabled}
-                        onClick={() => {
-                          setIsTallyFlagEnabled(prev => {
-                            const next = !prev;
-                            if (!next) {
-                              setIsFlaggedOnlyFilter(false);
-                              setFlagTierFilter('ALL');
+                      {/* IC-Only: Organization Registry Tally Toggle, Flagged Excel Export & Registry Manager */}
+                      {isICRole && (
+                        <>
+                          <button
+                            type="button"
+                            aria-pressed={isTallyFlagEnabled}
+                            onClick={() => {
+                              setIsTallyFlagEnabled(prev => {
+                                const next = !prev;
+                                if (!next) {
+                                  setIsFlaggedOnlyFilter(false);
+                                  setFlagTierFilter('ALL');
+                                }
+                                return next;
+                              });
+                            }}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold transition-all cursor-pointer shadow-xs active:scale-95',
+                              isTallyFlagEnabled
+                                ? 'bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white border-rose-500/80 shadow-md shadow-rose-500/25'
+                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#070b14]/60 hover:bg-rose-50/70 dark:hover:bg-rose-950/30 hover:border-rose-500/40 text-slate-700 dark:text-slate-200'
+                            )}
+                            title={
+                              isTallyFlagEnabled
+                                ? 'Tally Flagging ACTIVE — matching Consignee or Consignee+Declarant against stored Organization Registry. Click to turn off.'
+                                : `Enable Tally Flagging against ${(orgRegistryMeta?.uniqueOrganizations ?? 3534).toLocaleString()} stored Organizations`
                             }
-                            return next;
-                          });
-                        }}
-                        className={cn(
-                          'inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold transition-all cursor-pointer shadow-xs active:scale-95',
-                          isTallyFlagEnabled
-                            ? 'bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white border-rose-500/80 shadow-md shadow-rose-500/25'
-                            : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-[#070b14]/60 hover:bg-rose-50/70 dark:hover:bg-rose-950/30 hover:border-rose-500/40 text-slate-700 dark:text-slate-200'
-                        )}
-                        title={
-                          isTallyFlagEnabled
-                            ? 'Tally Flagging ACTIVE — matching Consignee or Consignee+Declarant against stored Organization Registry. Click to turn off.'
-                            : `Enable Tally Flagging against ${(orgRegistryMeta?.uniqueOrganizations ?? 3534).toLocaleString()} stored Organizations`
-                        }
-                      >
-                        <Flag className={cn('w-3.5 h-3.5', isTallyFlagEnabled ? 'text-white fill-white/25' : 'text-rose-500')} />
-                        <span>{isTallyFlagEnabled ? 'Tally: ON' : 'Tally Flag'}</span>
-                        <span
-                          className={cn(
-                            'px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold',
-                            isTallyFlagEnabled
-                              ? 'bg-white/20 text-white'
-                              : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25'
-                          )}
-                        >
-                          {tallyFlagMetrics.flaggedCount}
-                        </span>
-                      </button>
-
-                      {/* Separate Export Flagged Entries as Excel Button */}
-                      {tallyFlagMetrics.activeExportCount > 0 ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          asChild
-                          className={cn(
-                            'gap-1.5 h-9 rounded-lg text-xs font-semibold transition-all shadow-xs',
-                            isTallyFlagEnabled
-                              ? 'border-rose-500/60 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 dark:border-rose-500/50'
-                              : 'border-slate-200 dark:border-slate-800 dark:bg-[#070b14]/60 hover:border-rose-500/40 text-slate-700 dark:text-slate-200'
-                          )}
-                        >
-                          <a
-                            href={buildFlaggedExportUrl()}
-                            download
-                            title={`Export ONLY the ${tallyFlagMetrics.activeExportCount} Flagged CusDec entries as Excel (.xlsx) — excludes Declarant-only matches`}
                           >
-                            <FileSpreadsheet className="w-3.5 h-3.5 text-rose-500" />
-                            <span>Export Flagged Excel ({tallyFlagMetrics.activeExportCount})</span>
-                          </a>
-                        </Button>
-                      ) : (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled
-                          className="gap-1.5 h-9 rounded-lg border-slate-200 dark:border-slate-800 text-xs opacity-50"
-                          title="No Consignee-matched flagged declarations in current view"
-                        >
-                          <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400" />
-                          <span>Export Flagged Excel (0)</span>
-                        </Button>
+                            <Flag className={cn('w-3.5 h-3.5', isTallyFlagEnabled ? 'text-white fill-white/25' : 'text-rose-500')} />
+                            <span>{isTallyFlagEnabled ? 'Tally: ON' : 'Tally Flag'}</span>
+                            <span
+                              className={cn(
+                                'px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold',
+                                isTallyFlagEnabled
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/25'
+                              )}
+                            >
+                              {tallyFlagMetrics.flaggedCount}
+                            </span>
+                          </button>
+
+                          {/* Separate Export Flagged Entries as Excel Button */}
+                          {tallyFlagMetrics.activeExportCount > 0 ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              asChild
+                              className={cn(
+                                'gap-1.5 h-9 rounded-lg text-xs font-semibold transition-all shadow-xs',
+                                isTallyFlagEnabled
+                                  ? 'border-rose-500/60 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300 dark:border-rose-500/50'
+                                  : 'border-slate-200 dark:border-slate-800 dark:bg-[#070b14]/60 hover:border-rose-500/40 text-slate-700 dark:text-slate-200'
+                              )}
+                            >
+                              <a
+                                href={buildFlaggedExportUrl()}
+                                download
+                                title={`Export ONLY the ${tallyFlagMetrics.activeExportCount} Flagged CusDec entries as Excel (.xlsx) — excludes Declarant-only and Unflagged entries`}
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5 text-rose-500" />
+                                <span>Export Flagged Excel ({tallyFlagMetrics.activeExportCount})</span>
+                              </a>
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled
+                              className="gap-1.5 h-9 rounded-lg border-slate-200 dark:border-slate-800 text-xs opacity-50"
+                              title="No Consignee-matched flagged declarations in current view"
+                            >
+                              <FileSpreadsheet className="w-3.5 h-3.5 text-slate-400" />
+                              <span>Export Flagged Excel (0)</span>
+                            </Button>
+                          )}
+
+                          {/* Stored Organization Excel Registry Inspector/Uploader Button */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              fetchOrganizationRegistry(orgRegistrySearch);
+                              orgDialogRef.current?.showModal();
+                            }}
+                            className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#070b14]/60 hover:bg-slate-50 dark:hover:bg-slate-800/80 hover:border-cyan-500/40 text-slate-600 dark:text-slate-300 text-xs font-medium transition-all cursor-pointer"
+                            title="View or update stored Organization Excel Registry in memory & VPS disk"
+                          >
+                            <Database className="w-3.5 h-3.5 text-cyan-500" />
+                            <span className="hidden xl:inline">Org Registry</span>
+                            <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20">
+                              {(orgRegistryMeta?.uniqueOrganizations ?? 3534).toLocaleString()}
+                            </span>
+                          </button>
+                        </>
                       )}
 
-                      {/* Stored Organization Excel Registry Inspector/Uploader Button */}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          fetchOrganizationRegistry(orgRegistrySearch);
-                          orgDialogRef.current?.showModal();
-                        }}
-                        className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#070b14]/60 hover:bg-slate-50 dark:hover:bg-slate-800/80 hover:border-cyan-500/40 text-slate-600 dark:text-slate-300 text-xs font-medium transition-all cursor-pointer"
-                        title="View or update stored Organization Excel Registry in memory & VPS disk"
-                      >
-                        <Database className="w-3.5 h-3.5 text-cyan-500" />
-                        <span className="hidden xl:inline">Org Registry</span>
-                        <span className="text-[10px] font-mono font-bold px-1.5 py-0.2 rounded-full bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20">
-                          {(orgRegistryMeta?.uniqueOrganizations ?? 3534).toLocaleString()}
-                        </span>
-                      </button>
+                      {selectedRowIds.size > 0 && isICRole && isTallyFlagEnabled && (() => {
+                        const selectedFlaggedCount = records.filter(r => selectedRowIds.has(r.id) && r.tallyFlag?.isFlagged).length;
+                        if (selectedFlaggedCount === 0) return null;
+                        return (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => handleBulkUnflag(true)}
+                            className="gap-1.5 h-9 rounded-lg text-xs border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-700 dark:text-rose-300"
+                            title="Unflag selected flagged CusDec entries (IC only)"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Unflag Selected ({selectedFlaggedCount})</span>
+                          </Button>
+                        );
+                      })()}
 
                       {selectedRowIds.size > 0 && canManageCusDec && (
                         <Button
@@ -3952,8 +4053,8 @@ export default function LrsysPortal() {
                     </div>
                   </div>
 
-                  {/* Active Tally Flag Bar */}
-                  {isTallyFlagEnabled && (
+                  {/* Active Tally Flag Bar (IC Role Only) */}
+                  {isICRole && isTallyFlagEnabled && (
                     <div className="mt-3 pt-3 border-t border-slate-200/70 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-2.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-rose-600 dark:text-rose-400">
@@ -4035,6 +4136,11 @@ export default function LrsysPortal() {
                         >
                           Declarant-Only Excluded: <strong className="font-mono">{tallyFlagMetrics.declarantOnlyExcludedCount}</strong>
                         </span>
+                        {tallyFlagMetrics.unflaggedCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 font-medium">
+                            Unflagged by IC: <strong className="font-mono">{tallyFlagMetrics.unflaggedCount}</strong>
+                          </span>
+                        )}
                       </div>
                     </div>
                   )}
@@ -4239,9 +4345,11 @@ export default function LrsysPortal() {
                             }
                           }
 
-                          const isFlaggedRow = isTallyFlagEnabled && Boolean(r.tallyFlag?.isFlagged);
+                          const isFlaggedRow = isICRole && isTallyFlagEnabled && Boolean(r.tallyFlag?.isFlagged);
                           const isBothMatchedFlag =
                             isFlaggedRow && r.tallyFlag?.matchType === 'CONSIGNEE_AND_DECLARANT';
+                          const isUnflaggedByIC =
+                            isICRole && isTallyFlagEnabled && Boolean(r.tallyFlag?.unflagged && !r.tallyFlag?.isFlagged);
 
                           return (
                             <React.Fragment key={r.id}>
@@ -4383,18 +4491,47 @@ export default function LrsysPortal() {
                                     </Badge>
                                   )}
                                   {isFlaggedRow && (
-                                    <Badge
-                                      variant="outline"
-                                      className={cn(
-                                        'text-[10px] font-semibold gap-1 px-1.5 py-0',
-                                        isBothMatchedFlag
-                                          ? 'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-500/35'
-                                          : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35'
-                                      )}
-                                    >
-                                      <Flag className="w-2.5 h-2.5 fill-current" />
-                                      <span>{isBothMatchedFlag ? 'Flagged (Both)' : 'Flagged'}</span>
-                                    </Badge>
+                                    <div className="inline-flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                                      <Badge
+                                        variant="outline"
+                                        className={cn(
+                                          'text-[10px] font-semibold gap-1 px-1.5 py-0',
+                                          isBothMatchedFlag
+                                            ? 'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-500/35'
+                                            : 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35'
+                                        )}
+                                      >
+                                        <Flag className="w-2.5 h-2.5 fill-current" />
+                                        <span>{isBothMatchedFlag ? 'Flagged (Both)' : 'Flagged'}</span>
+                                      </Badge>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleToggleRecordUnflag(r, true)}
+                                        className="px-1.5 py-0.2 rounded-md text-[10px] font-semibold bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 border border-slate-300/70 dark:border-slate-700 cursor-pointer transition-colors"
+                                        title="Unflag this CusDec entry (IC role only)"
+                                      >
+                                        Unflag
+                                      </button>
+                                    </div>
+                                  )}
+                                  {isUnflaggedByIC && (
+                                    <div className="inline-flex items-center gap-1" onClick={e => e.stopPropagation()}>
+                                      <Badge
+                                        variant="outline"
+                                        className="text-[10px] font-medium bg-slate-500/10 text-slate-500 dark:text-slate-400 border-slate-400/30 gap-1 px-1.5 py-0"
+                                        title={`Unflagged by ${r.tallyFlag?.unflaggedBy || 'IC Officer'}`}
+                                      >
+                                        <span>Unflagged</span>
+                                      </Badge>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleToggleRecordUnflag(r, false)}
+                                        className="px-1.5 py-0.2 rounded-md text-[10px] font-semibold bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 border border-rose-500/30 cursor-pointer transition-colors"
+                                        title="Restore flag on this CusDec entry (IC role only)"
+                                      >
+                                        Re-flag
+                                      </button>
+                                    </div>
                                   )}
                                 </div>
                               </TableCell>
@@ -5188,6 +5325,28 @@ export default function LrsysPortal() {
                     <Lock className="w-3 h-3" />
                     <span>View Only</span>
                   </Badge>
+                )}
+                {isICRole && (selectedRecord.tallyFlag?.isFlagged || selectedRecord.tallyFlag?.unflagged) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => handleToggleRecordUnflag(selectedRecord, !selectedRecord.tallyFlag?.unflagged)}
+                    className={cn(
+                      "h-8 px-2.5 text-xs gap-1.5 rounded-xl transition-all cursor-pointer",
+                      selectedRecord.tallyFlag?.isFlagged
+                        ? "border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400"
+                        : "border-slate-300 dark:border-slate-700 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
+                    )}
+                    title={
+                      selectedRecord.tallyFlag?.isFlagged
+                        ? `Matched Org: ${selectedRecord.tallyFlag.matchedConsigneeOrg || 'Registry Match'} — Click to Unflag (IC only)`
+                        : `Unflagged by ${selectedRecord.tallyFlag?.unflaggedBy || 'IC'} — Click to Re-flag`
+                    }
+                  >
+                    <Flag className={cn("w-3.5 h-3.5", selectedRecord.tallyFlag?.isFlagged && "fill-current")} />
+                    <span>{selectedRecord.tallyFlag?.isFlagged ? 'Unflag CusDec' : 'Re-flag CusDec'}</span>
+                  </Button>
                 )}
                 {canManageCusDec && (
                   <Button
@@ -6713,8 +6872,9 @@ export default function LrsysPortal() {
       </Dialog>
 
       {/* ========================================================
-           ORGANIZATION REGISTRY & TALLY FLAG ENGINE DIALOG (NATIVE)
+           ORGANIZATION REGISTRY & TALLY FLAG ENGINE DIALOG (NATIVE - IC ROLE ONLY)
            ======================================================== */}
+      {isICRole && (
       <dialog
         ref={orgDialogRef}
         aria-labelledby="org-registry-dialog-title"
@@ -6885,6 +7045,7 @@ export default function LrsysPortal() {
           </div>
         </div>
       </dialog>
+      )}
 
       {/* ========================================================
            REALTIME MESSENGER CHAT WIDGET (Zero Delay VPS Storage)

@@ -221,10 +221,17 @@ export function lookupOrganization(rawName: string | null | undefined): Register
  * - Consignee matches Organization Name only -> Flag (`CONSIGNEE_ONLY`)
  * - Consignee AND Declarant both match Organization Name -> Flag (`CONSIGNEE_AND_DECLARANT`)
  * - Declarant ONLY matches (Consignee does not) -> DO NOT FLAG (`NONE`)
+ * - If explicitly unflagged by an IC officer (`override.unflagged === true`), sets `isFlagged: false`
+ *   while retaining match/unflag metadata for IC inspection & re-flagging.
  */
 export function evaluateCusDecTallyFlag(
   consigneeName: string | null | undefined,
-  declarantName: string | null | undefined
+  declarantName: string | null | undefined,
+  override?: {
+    unflagged?: boolean;
+    unflaggedBy?: string;
+    unflaggedAt?: string;
+  }
 ): CusDecTallyFlag {
   const consigneeEntry = lookupOrganization(consigneeName);
   const declarantEntry = lookupOrganization(declarantName);
@@ -237,6 +244,27 @@ export function evaluateCusDecTallyFlag(
       declarantMatched: Boolean(declarantEntry),
       matchedConsigneeOrg: null,
       matchedDeclarantOrg: null,
+      unflagged: false,
+    };
+  }
+
+  const rawMatchType = declarantEntry ? 'CONSIGNEE_AND_DECLARANT' : 'CONSIGNEE_ONLY';
+
+  if (override?.unflagged) {
+    return {
+      isFlagged: false,
+      matchType: rawMatchType,
+      consigneeMatched: true,
+      declarantMatched: Boolean(declarantEntry),
+      matchedConsigneeOrg: consigneeEntry.organizationName,
+      matchedDeclarantOrg: declarantEntry ? declarantEntry.organizationName : null,
+      consigneeCertCount: consigneeEntry.certificateCount,
+      consigneeLatestExpiry: consigneeEntry.latestExpirationDate,
+      declarantCertCount: declarantEntry?.certificateCount,
+      declarantLatestExpiry: declarantEntry?.latestExpirationDate,
+      unflagged: true,
+      unflaggedBy: override.unflaggedBy,
+      unflaggedAt: override.unflaggedAt,
     };
   }
 
@@ -252,6 +280,7 @@ export function evaluateCusDecTallyFlag(
       consigneeLatestExpiry: consigneeEntry.latestExpirationDate,
       declarantCertCount: declarantEntry.certificateCount,
       declarantLatestExpiry: declarantEntry.latestExpirationDate,
+      unflagged: false,
     };
   }
 
@@ -264,13 +293,18 @@ export function evaluateCusDecTallyFlag(
     matchedDeclarantOrg: null,
     consigneeCertCount: consigneeEntry.certificateCount,
     consigneeLatestExpiry: consigneeEntry.latestExpirationDate,
+    unflagged: false,
   };
 }
 
 export function attachTallyFlagToRecord(record: CusDecRecord): CusDecRecord {
   return {
     ...record,
-    tallyFlag: evaluateCusDecTallyFlag(record.consigneeName, record.declarantName),
+    tallyFlag: evaluateCusDecTallyFlag(record.consigneeName, record.declarantName, {
+      unflagged: record.tallyUnflagged,
+      unflaggedBy: record.tallyUnflaggedBy,
+      unflaggedAt: record.tallyUnflaggedAt,
+    }),
   };
 }
 
@@ -278,6 +312,21 @@ export function attachTallyFlags(records: CusDecRecord[]): CusDecRecord[] {
   // Warm cache once before loop
   getCache();
   return records.map((record) => attachTallyFlagToRecord(record));
+}
+
+export function stripTallyFlagFromRecord(record: CusDecRecord): CusDecRecord {
+  const {
+    tallyFlag: _f,
+    tallyUnflagged: _u,
+    tallyUnflaggedBy: _ub,
+    tallyUnflaggedAt: _ua,
+    ...clean
+  } = record;
+  return clean;
+}
+
+export function stripTallyFlagFromRecords(records: CusDecRecord[]): CusDecRecord[] {
+  return records.map(stripTallyFlagFromRecord);
 }
 
 export function getOrganizationRegistryMeta(): OrganizationRegistryMeta {

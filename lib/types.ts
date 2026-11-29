@@ -21,6 +21,9 @@ export interface CusDecTallyFlag {
   consigneeLatestExpiry?: string;
   declarantCertCount?: number;
   declarantLatestExpiry?: string;
+  unflagged?: boolean;
+  unflaggedBy?: string;
+  unflaggedAt?: string;
 }
 
 export interface RegisteredOrganizationEntry {
@@ -73,6 +76,9 @@ export interface CusDecRecord {
   macroZoomApplied?: boolean;
   matchedMasterName?: string | null;
   isDuplicate?: boolean;
+  tallyUnflagged?: boolean;
+  tallyUnflaggedBy?: string;
+  tallyUnflaggedAt?: string;
   tallyFlag?: CusDecTallyFlag;
 }
 

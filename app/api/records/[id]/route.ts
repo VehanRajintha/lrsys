@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as db from '@/lib/db';
 import { getServerSession } from '@/lib/auth';
+import { stripTallyFlagFromRecord } from '@/lib/organizationRegistry';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,12 +9,14 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
+  const session = await getServerSession();
+  const isIC = session?.role === 'IC';
   const { id } = await params;
   const record = db.getRecordById(id);
   if (!record) {
     return NextResponse.json({ error: 'Record not found' }, { status: 404 });
   }
-  return NextResponse.json(record);
+  return NextResponse.json(isIC ? record : stripTallyFlagFromRecord(record));
 }
 
 export async function PUT(
@@ -25,9 +28,10 @@ export async function PUT(
     return NextResponse.json({ error: 'Unauthorized: Session required.' }, { status: 401 });
   }
   const role = session.role;
-  if (role !== 'LRS' && role !== 'IC' && role !== 'DEV') {
+  const CAN_MANAGE_ROLES = ['LRS', 'IC', 'APPRAISER', 'ASC', 'DC', 'DEV'];
+  if (!CAN_MANAGE_ROLES.includes(role)) {
     return NextResponse.json(
-      { error: 'Forbidden: Declaration editing is restricted to LRS & IC clearance.' },
+      { error: 'Forbidden: Declaration editing is restricted to authorized customs clearance.' },
       { status: 403 }
     );
   }
@@ -38,7 +42,10 @@ export async function PUT(
   if (!updated) {
     return NextResponse.json({ error: 'Record not found' }, { status: 404 });
   }
-  return NextResponse.json({ message: 'Record updated successfully', record: updated });
+  return NextResponse.json({
+    message: 'Record updated successfully',
+    record: role === 'IC' ? updated : stripTallyFlagFromRecord(updated),
+  });
 }
 
 export async function DELETE(
@@ -50,9 +57,10 @@ export async function DELETE(
     return NextResponse.json({ error: 'Unauthorized: Session required.' }, { status: 401 });
   }
   const role = session.role;
-  if (role !== 'LRS' && role !== 'IC' && role !== 'DEV') {
+  const CAN_MANAGE_ROLES = ['LRS', 'IC', 'APPRAISER', 'ASC', 'DC', 'DEV'];
+  if (!CAN_MANAGE_ROLES.includes(role)) {
     return NextResponse.json(
-      { error: 'Forbidden: Deleting declarations is restricted to LRS & IC clearance.' },
+      { error: 'Forbidden: Deleting declarations is restricted to authorized customs clearance.' },
       { status: 403 }
     );
   }
