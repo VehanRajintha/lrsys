@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as db from '@/lib/db';
-import { getServerSession } from '@/lib/auth';
 import { DateBasis } from '@/lib/dateUtils';
 import { DatePreset, PieMode, TrajectoryViewMode } from '@/lib/statisticsAnalytics';
 import { generateStatisticsExcel } from '@/lib/statisticsExcelGenerator';
@@ -29,9 +28,6 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const session = await getServerSession();
-    const includeTally = session?.role === 'IC';
-
     const buffer = await generateStatisticsExcel({
       records,
       dateBasis: basisParam as DateBasis,
@@ -40,7 +36,7 @@ export async function GET(request: NextRequest) {
       customEndDate: endDate,
       trajectoryMode,
       pieMode,
-      includeTally,
+      includeTally: true,
     });
 
     const dateTag =

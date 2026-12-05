@@ -40,6 +40,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { CusDecRecord, Stats } from '@/lib/types';
+import { getWeekBucketInfo } from '@/lib/statisticsAnalytics';
 import { cn } from '@/lib/utils';
 import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { DonutRingGauge } from '@/components/DonutRingGauge';
@@ -47,7 +48,6 @@ import { DonutRingGauge } from '@/components/DonutRingGauge';
 interface StatisticsAnalyticsDeckProps {
   records: CusDecRecord[];
   stats?: Stats;
-  isICRole?: boolean;
   onNavigateToDeclarations?: () => void;
 }
 
@@ -334,7 +334,6 @@ function StatisticsAnalyticsSkeleton() {
 export function StatisticsAnalyticsDeck({
   records,
   stats,
-  isICRole = false,
   onNavigateToDeclarations,
 }: StatisticsAnalyticsDeckProps) {
   const [isLoading, setIsLoading] = useState(true);
@@ -350,7 +349,7 @@ export function StatisticsAnalyticsDeck({
   const [activePreset, setActivePreset] = useState<DatePreset>('all');
   const [trajectoryMode, setTrajectoryMode] = useState<TrajectoryViewMode>('velocity');
   const [showTallyOverlay, setShowTallyOverlay] = useState(true);
-  const tallyOverlayVisible = Boolean(isICRole && showTallyOverlay);
+  const tallyOverlayVisible = Boolean(showTallyOverlay);
   const [pieMode, setPieMode] = useState<'commodity' | 'fidelity'>('commodity');
   const [hoveredPieLabel, setHoveredPieLabel] = useState<string | null>(null);
   const [isExportingExcel, setIsExportingExcel] = useState(false);
@@ -358,8 +357,12 @@ export function StatisticsAnalyticsDeck({
   // Dynamic Cursor-Following Tooltip Tracking
   const lineChartContainerRef = useRef<HTMLDivElement>(null);
   const barChartContainerRef = useRef<HTMLDivElement>(null);
+  const weeklyChartContainerRef = useRef<HTMLDivElement>(null);
+  const monthlyChartContainerRef = useRef<HTMLDivElement>(null);
   const [lineTooltipPos, setLineTooltipPos] = useState<{ x: number; y: number } | null>(null);
   const [barTooltipPos, setBarTooltipPos] = useState<{ x: number; y: number } | null>(null);
+  const [weeklyTooltipPos, setWeeklyTooltipPos] = useState<{ x: number; y: number } | null>(null);
+  const [monthlyTooltipPos, setMonthlyTooltipPos] = useState<{ x: number; y: number } | null>(null);
 
   // Compute cursor-following floating coordinates inside chart containers
   const getDynamicTooltipStyle = (
@@ -421,6 +424,35 @@ export function StatisticsAnalyticsDeck({
     bothMatched: number;
     consigneeOnly: number;
     rate: number;
+  } | null>(null);
+
+  const [hoveredWeekData, setHoveredWeekData] = useState<{
+    weekKey: string;
+    weekLabel: string;
+    shortLabel: string;
+    startDate: string;
+    endDate: string;
+    total: number;
+    flagged: number;
+    activeDays: number;
+    avgPerActiveDay: number;
+    weekDelta: number;
+    weekDeltaPct: number;
+    avgConfidence: number;
+  } | null>(null);
+
+  const [hoveredMonthData, setHoveredMonthData] = useState<{
+    monthKey: string;
+    label: string;
+    count: number;
+    flagged: number;
+    flaggedRatePct: number;
+    sharePct: number;
+    deltaDocs: number;
+    deltaPct: number;
+    isPositive: boolean;
+    avgConfidence: number;
+    isBaseline: boolean;
   } | null>(null);
 
   // Compute absolute min & max dates across all records to seed controls
@@ -626,9 +658,94 @@ export function StatisticsAnalyticsDeck({
     });
   }, [filteredRecords, dateBasis]);
 
+  // Weekly Breakdown inside active window (Monday - Sunday ISO Weeks)
+  const weeklyData = useMemo(() => {
+    const weekMap = new Map<
+      string,
+      {
+        weekKey: string;
+        weekLabel: string;
+        shortLabel: string;
+        startDate: string;
+        endDate: string;
+        total: number;
+        flagged: number;
+        bothMatched: number;
+        consigneeOnly: number;
+        daysSet: Set<string>;
+        confidenceSum: number;
+      }
+    >();
+
+    filteredRecords.forEach((r) => {
+      const d = parseRecordDate(r, dateBasis);
+      if (!d || d === 'Unassigned' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+      const info = getWeekBucketInfo(d);
+      if (!weekMap.has(info.weekKey)) {
+        weekMap.set(info.weekKey, {
+          ...info,
+          total: 0,
+          flagged: 0,
+          bothMatched: 0,
+          consigneeOnly: 0,
+          daysSet: new Set<string>(),
+          confidenceSum: 0,
+        });
+      }
+      const wItem = weekMap.get(info.weekKey)!;
+      wItem.total++;
+      wItem.daysSet.add(d);
+      if (r.tallyFlag?.isFlagged) {
+        wItem.flagged++;
+        if (r.tallyFlag.matchType === 'CONSIGNEE_AND_DECLARANT') {
+          wItem.bothMatched++;
+        } else {
+          wItem.consigneeOnly++;
+        }
+      }
+      wItem.confidenceSum += Number(r.confidence || 0);
+    });
+
+    const sortedWeeks = Array.from(weekMap.values()).sort((a, b) =>
+      a.startDate.localeCompare(b.startDate)
+    );
+
+    let weekCum = 0;
+    return sortedWeeks.map((w, idx) => {
+      weekCum += w.total;
+      const prevTotal = idx > 0 ? sortedWeeks[idx - 1].total : w.total;
+      const weekDelta = w.total - prevTotal;
+      const weekDeltaPct =
+        prevTotal > 0 ? Math.round(((w.total - prevTotal) / prevTotal) * 1000) / 10 : 0;
+      const activeDays = w.daysSet.size || 1;
+      const avgPerActiveDay = Math.round((w.total / activeDays) * 10) / 10;
+      const avgConfidence = w.total > 0 ? Math.round(w.confidenceSum / w.total) : 0;
+      return {
+        weekKey: w.weekKey,
+        weekLabel: w.weekLabel,
+        shortLabel: w.shortLabel,
+        startDate: w.startDate,
+        endDate: w.endDate,
+        total: w.total,
+        flagged: w.flagged,
+        bothMatched: w.bothMatched,
+        consigneeOnly: w.consigneeOnly,
+        activeDays,
+        avgPerActiveDay,
+        cumulative: weekCum,
+        weekDelta,
+        weekDeltaPct,
+        avgConfidence,
+      };
+    });
+  }, [filteredRecords, dateBasis]);
+
   // Monthly Telemetry & Month-over-Month Increase / Decrease Analysis
   const monthlyTelemetry = useMemo(() => {
-    const monthMap = new Map<string, { monthKey: string; count: number; confidenceSum: number }>();
+    const monthMap = new Map<
+      string,
+      { monthKey: string; count: number; flagged: number; confidenceSum: number }
+    >();
 
     // Scan across all records to build monthly trajectory
     records.forEach((r) => {
@@ -636,14 +753,18 @@ export function StatisticsAnalyticsDeck({
       if (!d) return;
       const monthKey = d.slice(0, 7); // YYYY-MM
       if (!monthMap.has(monthKey)) {
-        monthMap.set(monthKey, { monthKey, count: 0, confidenceSum: 0 });
+        monthMap.set(monthKey, { monthKey, count: 0, flagged: 0, confidenceSum: 0 });
       }
       const mItem = monthMap.get(monthKey)!;
       mItem.count++;
+      if (r.tallyFlag?.isFlagged) {
+        mItem.flagged++;
+      }
       mItem.confidenceSum += Number(r.confidence || 0);
     });
 
     const months = Array.from(monthMap.values()).sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+    const totalAll = Math.max(records.length, 1);
 
     // Calculate month-over-month increment / decrement
     return months.map((m, idx) => {
@@ -652,11 +773,16 @@ export function StatisticsAnalyticsDeck({
       const deltaPct =
         prevCount > 0 ? Math.round(((m.count - prevCount) / prevCount) * 1000) / 10 : 0;
       const avgConfidence = m.count > 0 ? Math.round(m.confidenceSum / m.count) : 0;
+      const flaggedRatePct = m.count > 0 ? Math.round((m.flagged / m.count) * 1000) / 10 : 0;
+      const sharePct = Math.round((m.count / totalAll) * 1000) / 10;
 
       return {
         monthKey: m.monthKey,
         label: formatMonthLabel(m.monthKey),
         count: m.count,
+        flagged: m.flagged,
+        flaggedRatePct,
+        sharePct,
         deltaDocs,
         deltaPct,
         isPositive: deltaDocs >= 0,
@@ -752,6 +878,30 @@ export function StatisticsAnalyticsDeck({
     const max = Math.max(...monthlyTelemetry.map((m) => m.count), 1);
     return Math.ceil(max * 1.2);
   }, [monthlyTelemetry]);
+
+  const weeklyMetrics = useMemo(() => {
+    const maxWeekRaw = Math.max(...weeklyData.map((w) => w.total), 1);
+    const maxWeekTotal = Math.ceil(maxWeekRaw * 1.25);
+    const activeWeeks = weeklyData.length;
+    const avgWeeklyVolume =
+      activeWeeks > 0
+        ? (weeklyData.reduce((sum, w) => sum + w.total, 0) / activeWeeks).toFixed(1)
+        : '0.0';
+    let peakWeek = { weekLabel: 'N/A', total: 0 };
+    weeklyData.forEach((w) => {
+      if (w.total >= peakWeek.total) {
+        peakWeek = { weekLabel: w.weekLabel, total: w.total };
+      }
+    });
+    const latestWeek = weeklyData[weeklyData.length - 1] || null;
+    return {
+      maxWeekTotal,
+      activeWeeks,
+      avgWeeklyVolume,
+      peakWeek,
+      latestWeek,
+    };
+  }, [weeklyData]);
 
   // Top Consignees & Declarants leaderboards
   const topEntities = useMemo(() => {
@@ -1340,34 +1490,32 @@ export function StatisticsAnalyticsDeck({
               </button>
             </div>
 
-            {/* Tally Flagged Indicator Overlay Toggle (IC Role Only) */}
-            {isICRole && (
-              <button
-                type="button"
-                aria-pressed={showTallyOverlay}
-                onClick={() => setShowTallyOverlay((prev) => !prev)}
+            {/* Tally Flagged Indicator Overlay Toggle */}
+            <button
+              type="button"
+              aria-pressed={showTallyOverlay}
+              onClick={() => setShowTallyOverlay((prev) => !prev)}
+              className={cn(
+                'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer shadow-xs active:scale-95',
+                showTallyOverlay
+                  ? 'bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white border-rose-500/80 shadow-sm shadow-rose-500/25'
+                  : 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700/60 text-slate-600 dark:text-slate-300 hover:border-rose-500/40'
+              )}
+              title="Toggle Tally Flagged indicator curve on this chart (Consignee & Consignee+Declarant matches)"
+            >
+              <Flag className={cn('w-3.5 h-3.5', showTallyOverlay ? 'text-white fill-white/25' : 'text-rose-500')} />
+              <span>Tally Graph</span>
+              <span
                 className={cn(
-                  'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition-all cursor-pointer shadow-xs active:scale-95',
+                  'px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold',
                   showTallyOverlay
-                    ? 'bg-gradient-to-r from-rose-600 to-fuchsia-600 text-white border-rose-500/80 shadow-sm shadow-rose-500/25'
-                    : 'bg-slate-100 dark:bg-slate-800/80 border-slate-200 dark:border-slate-700/60 text-slate-600 dark:text-slate-300 hover:border-rose-500/40'
+                    ? 'bg-white/20 text-white'
+                    : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
                 )}
-                title="Toggle Tally Flagged indicator curve on this chart (Consignee & Consignee+Declarant matches)"
               >
-                <Flag className={cn('w-3.5 h-3.5', showTallyOverlay ? 'text-white fill-white/25' : 'text-rose-500')} />
-                <span>Tally Graph</span>
-                <span
-                  className={cn(
-                    'px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold',
-                    showTallyOverlay
-                      ? 'bg-white/20 text-white'
-                      : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                  )}
-                >
-                  {tallySummary.totalFlagged}
-                </span>
-              </button>
-            )}
+                {tallySummary.totalFlagged}
+              </span>
+            </button>
 
             <Badge variant="outline" className="text-xs font-mono border-amber-500/30 text-amber-600 dark:text-amber-400 bg-amber-500/10">
               {trajectoryMode === 'velocity'
@@ -2370,6 +2518,707 @@ export function StatisticsAnalyticsDeck({
       </div>
 
       {/* ========================================================
+           TELEMETRY ROW 3: WEEKLY VOLUME GRAPH & MONTHLY COMPARISON GRAPH
+           ======================================================== */}
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6 items-stretch">
+        {/* Left: Weekly CusDec Volume Graph */}
+        <Card className="rounded-3xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-gradient-to-b dark:from-[#0d1527] dark:to-[#080d19] shadow-sm overflow-hidden flex flex-col">
+          <CardHeader className="p-6 border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <CalendarDays className="w-5 h-5 text-indigo-500" />
+                <CardTitle className="text-lg font-extrabold text-slate-900 dark:text-white">
+                  Weekly CusDec Volume Graph
+                </CardTitle>
+              </div>
+              <CardDescription className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                ISO week-by-week (Mon–Sun) volume velocity, Tally flagged entries &amp; week-over-week growth
+              </CardDescription>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {weeklyMetrics.peakWeek.total > 0 && (
+                <Badge variant="outline" className="text-xs font-mono border-indigo-500/35 text-indigo-600 dark:text-indigo-400 bg-indigo-500/10">
+                  Peak: {weeklyMetrics.peakWeek.total} ({weeklyMetrics.peakWeek.weekLabel})
+                </Badge>
+              )}
+            </div>
+          </CardHeader>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 pt-5 pb-2">
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800/80">
+              <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Active Weeks</div>
+              <div className="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+                {weeklyMetrics.activeWeeks} <span className="text-[10px] font-normal text-slate-400">wks</span>
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800/80">
+              <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Avg / Week</div>
+              <div className="text-lg font-extrabold text-indigo-600 dark:text-indigo-400 mt-0.5">
+                ~{weeklyMetrics.avgWeeklyVolume} <span className="text-[10px] font-normal text-slate-400">/wk</span>
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800/80">
+              <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Peak Week</div>
+              <div className="text-lg font-extrabold text-cyan-600 dark:text-cyan-400 mt-0.5">
+                {weeklyMetrics.peakWeek.total} <span className="text-[10px] font-normal text-slate-400">docs</span>
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800/80">
+              <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Latest WoW</div>
+              <div
+                className={cn(
+                  'text-lg font-extrabold mt-0.5 font-mono',
+                  (weeklyMetrics.latestWeek?.weekDeltaPct ?? 0) >= 0
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-rose-600 dark:text-rose-400'
+                )}
+              >
+                {weeklyMetrics.activeWeeks > 1 && weeklyMetrics.latestWeek
+                  ? `${weeklyMetrics.latestWeek.weekDeltaPct >= 0 ? '+' : ''}${weeklyMetrics.latestWeek.weekDeltaPct}%`
+                  : 'Baseline'}
+              </div>
+            </div>
+          </div>
+
+          <CardContent className="p-6 pt-3 flex-1 flex flex-col justify-center">
+            {weeklyData.length === 0 ? (
+              <div className="py-12 text-center space-y-2">
+                <Calendar className="w-9 h-9 text-slate-300 dark:text-slate-700 mx-auto" />
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  No weekly declaration buckets found in this date range.
+                </p>
+              </div>
+            ) : (
+              <div
+                ref={weeklyChartContainerRef}
+                className="relative overflow-visible"
+                onMouseMove={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setWeeklyTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                }}
+                onMouseLeave={() => {
+                  setHoveredWeekData(null);
+                  setWeeklyTooltipPos(null);
+                }}
+              >
+                {/* Compact Legend */}
+                <div className="flex flex-wrap items-center gap-4 mb-2 text-[11px]">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-gradient-to-t from-indigo-600 to-violet-400 inline-block" />
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Weekly Volume</span>
+                  </div>
+                  {tallyOverlayVisible && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-gradient-to-t from-rose-600 to-fuchsia-400 inline-block" />
+                      <span className="font-semibold text-rose-600 dark:text-rose-400">Tally Flagged</span>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-3.5 h-0.5 rounded-full bg-cyan-400 inline-block" />
+                    <span className="font-semibold text-cyan-600 dark:text-cyan-400">Trend Trajectory</span>
+                  </div>
+                </div>
+
+                {/* Cursor Tooltip */}
+                {hoveredWeekData && (
+                  <div
+                    style={getDynamicTooltipStyle(weeklyTooltipPos, weeklyChartContainerRef)}
+                    className="p-3.5 rounded-2xl bg-white/95 dark:bg-[#070b14]/95 text-slate-900 dark:text-white border border-indigo-500/35 shadow-xl backdrop-blur-md text-xs space-y-1.5 w-[250px] select-none pointer-events-none"
+                  >
+                    <div className="font-extrabold text-indigo-600 dark:text-indigo-400 text-sm flex items-center justify-between gap-2">
+                      <span className="truncate">{hoveredWeekData.weekLabel}</span>
+                      <Badge className="bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border border-indigo-500/30 text-[10px] font-mono">
+                        {hoveredWeekData.total} docs
+                      </Badge>
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                      {hoveredWeekData.startDate} to {hoveredWeekData.endDate} ({hoveredWeekData.activeDays} active days)
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
+                      <span className="text-slate-500 dark:text-slate-400">Daily Pace:</span>
+                      <strong className="font-mono text-cyan-600 dark:text-cyan-400">{hoveredWeekData.avgPerActiveDay} docs/day</strong>
+                    </div>
+                    {tallyOverlayVisible && (
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-rose-600 dark:text-rose-400 font-semibold">Tally Flagged:</span>
+                        <strong className="font-mono text-rose-600 dark:text-rose-300">
+                          {hoveredWeekData.flagged} ({hoveredWeekData.total > 0 ? Math.round((hoveredWeekData.flagged / hoveredWeekData.total) * 100) : 0}%)
+                        </strong>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-500 dark:text-slate-400">WoW Delta:</span>
+                      <strong className={cn('font-mono', hoveredWeekData.weekDelta >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
+                        {hoveredWeekData.weekDelta >= 0 ? `+${hoveredWeekData.weekDelta}` : hoveredWeekData.weekDelta} ({hoveredWeekData.weekDeltaPct >= 0 ? '+' : ''}{hoveredWeekData.weekDeltaPct}%)
+                      </strong>
+                    </div>
+                  </div>
+                )}
+
+                <div className="w-full overflow-x-auto pb-1">
+                  {(() => {
+                    const svgW = Math.max(620, 80 + weeklyData.length * 76);
+                    const svgH = 290;
+                    const baseY = 225;
+                    const topY = 36;
+                    const maxBarH = baseY - topY;
+                    const availW = svgW - 80;
+                    const colW = availW / weeklyData.length;
+
+                    const linePts = weeklyData.map((w, idx) => {
+                      const cx = 56 + idx * colW + colW / 2;
+                      const cy = baseY - (w.total / weeklyMetrics.maxWeekTotal) * maxBarH;
+                      return { cx, cy };
+                    });
+                    let trendD = '';
+                    if (linePts.length === 1) {
+                      trendD = `M ${linePts[0].cx - 24} ${linePts[0].cy} L ${linePts[0].cx + 24} ${linePts[0].cy}`;
+                    } else if (linePts.length > 1) {
+                      trendD = `M ${linePts[0].cx} ${linePts[0].cy}`;
+                      for (let i = 0; i < linePts.length - 1; i++) {
+                        const midX = (linePts[i].cx + linePts[i + 1].cx) / 2;
+                        trendD += ` C ${midX} ${linePts[i].cy}, ${midX} ${linePts[i + 1].cy}, ${linePts[i + 1].cx} ${linePts[i + 1].cy}`;
+                      }
+                    }
+
+                    return (
+                      <div style={{ minWidth: weeklyData.length > 7 ? `${svgW}px` : '100%' }}>
+                        <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-[290px] select-none">
+                          <defs>
+                            <linearGradient id="weeklyIndigoBarGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#a78bfa" />
+                              <stop offset="100%" stopColor="#4f46e5" />
+                            </linearGradient>
+                            <linearGradient id="weeklyTallyRoseBarGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#fb7185" />
+                              <stop offset="100%" stopColor="#d946ef" />
+                            </linearGradient>
+                            <filter id="indigoBarGlow" x="-30%" y="-30%" width="160%" height="160%">
+                              <feDropShadow dx="0" dy="4" stdDeviation="5" floodColor="#6366f1" floodOpacity="0.45" />
+                            </filter>
+                          </defs>
+
+                          {[0, 0.25, 0.5, 0.75, 1].map((pct, i) => {
+                            const y = baseY - pct * maxBarH;
+                            const val = Math.round(weeklyMetrics.maxWeekTotal * pct);
+                            return (
+                              <g key={i}>
+                                <line
+                                  x1="48"
+                                  y1={y}
+                                  x2={svgW - 18}
+                                  y2={y}
+                                  stroke="currentColor"
+                                  strokeDasharray="4 4"
+                                  className="text-slate-200 dark:text-slate-800/80"
+                                  strokeWidth="1"
+                                />
+                                <text x="42" y={y + 3} textAnchor="end" className="fill-slate-400 dark:fill-slate-500 font-mono text-[11px] font-bold">
+                                  {val}
+                                </text>
+                              </g>
+                            );
+                          })}
+
+                          <line x1="48" y1={baseY} x2={svgW - 18} y2={baseY} stroke="currentColor" strokeWidth="1.5" className="text-slate-200 dark:text-slate-700/80" />
+
+                          {weeklyData.map((w, idx) => {
+                            const cx = 56 + idx * colW + colW / 2;
+                            const isHovered = hoveredWeekData?.weekKey === w.weekKey;
+                            const mainW = tallyOverlayVisible ? Math.min(28, Math.max(16, colW * 0.32)) : Math.min(38, Math.max(20, colW * 0.45));
+                            const subW = Math.min(22, Math.max(12, colW * 0.24));
+                            const mainH = Math.max(10, (w.total / weeklyMetrics.maxWeekTotal) * maxBarH);
+                            const mainX = tallyOverlayVisible ? cx - mainW - 2 : cx - mainW / 2;
+                            const mainY = baseY - mainH;
+                            const subH = w.flagged > 0 ? Math.max(6, (w.flagged / weeklyMetrics.maxWeekTotal) * maxBarH) : 0;
+                            const subX = cx + 2;
+                            const subY = baseY - subH;
+
+                            return (
+                              <g
+                                key={w.weekKey}
+                                onMouseEnter={(e) => {
+                                  const rect = weeklyChartContainerRef.current?.getBoundingClientRect();
+                                  if (rect) setWeeklyTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                                  setHoveredWeekData(w);
+                                }}
+                                onMouseMove={(e) => {
+                                  const rect = weeklyChartContainerRef.current?.getBoundingClientRect();
+                                  if (rect) setWeeklyTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                                }}
+                                onMouseLeave={() => setHoveredWeekData(null)}
+                                className="cursor-pointer"
+                              >
+                                <rect x={cx - colW / 2} y="16" width={colW} height={baseY + 55} fill="transparent" />
+                                {isHovered && (
+                                  <rect
+                                    x={cx - colW / 2 + 4}
+                                    y={topY - 8}
+                                    width={colW - 8}
+                                    height={maxBarH + 12}
+                                    rx="10"
+                                    className="fill-indigo-500/10 dark:fill-indigo-500/15"
+                                  />
+                                )}
+
+                                <rect
+                                  x={mainX}
+                                  y={mainY}
+                                  width={mainW}
+                                  height={mainH}
+                                  rx="6"
+                                  fill="url(#weeklyIndigoBarGrad)"
+                                  filter={isHovered ? 'url(#indigoBarGlow)' : undefined}
+                                  className={cn('transition-all duration-200', isHovered ? 'opacity-100' : 'opacity-90')}
+                                />
+                                <text
+                                  x={mainX + mainW / 2}
+                                  y={mainY - 7}
+                                  textAnchor="middle"
+                                  className="font-mono text-[11px] font-black fill-indigo-600 dark:fill-indigo-300"
+                                >
+                                  {w.total}
+                                </text>
+
+                                {tallyOverlayVisible && subH > 0 && (
+                                  <>
+                                    <rect
+                                      x={subX}
+                                      y={subY}
+                                      width={subW}
+                                      height={subH}
+                                      rx="5"
+                                      fill="url(#weeklyTallyRoseBarGrad)"
+                                      className={cn('transition-all duration-200', isHovered ? 'opacity-100' : 'opacity-90')}
+                                    />
+                                    <text
+                                      x={subX + subW / 2}
+                                      y={subY - 6}
+                                      textAnchor="middle"
+                                      className="font-mono text-[10px] font-bold fill-rose-600 dark:fill-rose-400"
+                                    >
+                                      {w.flagged}
+                                    </text>
+                                  </>
+                                )}
+
+                                <text
+                                  x={cx}
+                                  y={baseY + 21}
+                                  textAnchor="middle"
+                                  className={cn(
+                                    'text-[11px] font-extrabold select-none',
+                                    isHovered ? 'fill-indigo-500' : 'fill-slate-800 dark:fill-slate-200'
+                                  )}
+                                >
+                                  {w.weekKey.split('-')[1]}
+                                </text>
+                                <text x={cx} y={baseY + 36} textAnchor="middle" className="text-[10px] font-mono fill-slate-500 dark:fill-slate-400 select-none">
+                                  {w.shortLabel}
+                                </text>
+                                <text x={cx} y={baseY + 50} textAnchor="middle" className="text-[9.5px] font-mono font-bold fill-emerald-600 dark:fill-emerald-400 select-none">
+                                  {w.activeDays}d · {w.avgConfidence}%
+                                </text>
+                              </g>
+                            );
+                          })}
+
+                          {/* Weekly Trend Curve Overlay */}
+                          {trendD && (
+                            <path
+                              d={trendD}
+                              fill="none"
+                              stroke="#22d3ee"
+                              strokeWidth="2.25"
+                              strokeDasharray="5 3"
+                              strokeLinecap="round"
+                              className="pointer-events-none opacity-85"
+                            />
+                          )}
+                          {linePts.map((pt, idx) => (
+                            <circle
+                              key={`wk-dot-${idx}`}
+                              cx={pt.cx}
+                              cy={pt.cy}
+                              r="3.5"
+                              fill="#06b6d4"
+                              stroke="#ffffff"
+                              strokeWidth="1.5"
+                              className="pointer-events-none"
+                            />
+                          ))}
+                        </svg>
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Right: Monthly Comparison Graph */}
+        <Card className="rounded-3xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-gradient-to-b dark:from-[#0d1527] dark:to-[#080d19] shadow-sm overflow-hidden flex flex-col">
+          <CardHeader className="p-6 border-b border-slate-100 dark:border-slate-800/80 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <TrendingUp className="w-5 h-5 text-emerald-500" />
+                <CardTitle className="text-lg font-extrabold text-slate-900 dark:text-white">
+                  Monthly Volume Comparison Graph
+                </CardTitle>
+              </div>
+              <CardDescription className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                Month-over-month grouped comparison of declarations, Tally flagged count &amp; growth trajectory
+              </CardDescription>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {metrics.latestMonth && (
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    'text-xs font-mono',
+                    metrics.latestMonth.isPositive
+                      ? 'border-emerald-500/35 text-emerald-600 dark:text-emerald-400 bg-emerald-500/10'
+                      : 'border-rose-500/35 text-rose-600 dark:text-rose-400 bg-rose-500/10'
+                  )}
+                >
+                  Latest MoM: {metrics.latestMonth.isPositive ? `+${metrics.latestMonth.deltaPct}%` : `${metrics.latestMonth.deltaPct}%`}
+                </Badge>
+              )}
+            </div>
+          </CardHeader>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 px-6 pt-5 pb-2">
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800/80">
+              <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Months</div>
+              <div className="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+                {monthlyTelemetry.length} <span className="text-[10px] font-normal text-slate-400">tracked</span>
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800/80">
+              <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Avg / Month</div>
+              <div className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400 mt-0.5">
+                ~{monthlyTelemetry.length > 0 ? (records.length / monthlyTelemetry.length).toFixed(0) : 0} <span className="text-[10px] font-normal text-slate-400">/mo</span>
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800/80">
+              <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Peak Month</div>
+              <div className="text-lg font-extrabold text-cyan-600 dark:text-cyan-400 mt-0.5">
+                {monthlyTelemetry.length > 0 ? Math.max(...monthlyTelemetry.map((m) => m.count)) : 0} <span className="text-[10px] font-normal text-slate-400">docs</span>
+              </div>
+            </div>
+            <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200/70 dark:border-slate-800/80">
+              <div className="text-[10px] font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Latest Vol</div>
+              <div className="text-lg font-extrabold text-slate-900 dark:text-white mt-0.5">
+                {metrics.latestMonth?.count || 0} <span className="text-[10px] font-normal text-slate-400">docs</span>
+              </div>
+            </div>
+          </div>
+
+          <CardContent className="p-6 pt-3 flex-1 flex flex-col justify-center">
+            {monthlyTelemetry.length === 0 ? (
+              <div className="py-12 text-center space-y-2">
+                <Calendar className="w-9 h-9 text-slate-300 dark:text-slate-700 mx-auto" />
+                <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                  No monthly comparison records available yet.
+                </p>
+              </div>
+            ) : (
+              <div
+                ref={monthlyChartContainerRef}
+                className="relative overflow-visible"
+                onMouseMove={(e) => {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  setMonthlyTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                }}
+                onMouseLeave={() => {
+                  setHoveredMonthData(null);
+                  setMonthlyTooltipPos(null);
+                }}
+              >
+                {/* Compact Legend */}
+                <div className="flex flex-wrap items-center gap-4 mb-2 text-[11px]">
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-2.5 h-2.5 rounded-xs bg-gradient-to-t from-teal-600 to-emerald-400 inline-block" />
+                    <span className="font-semibold text-slate-700 dark:text-slate-300">Monthly Volume</span>
+                  </div>
+                  {tallyOverlayVisible && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-xs bg-gradient-to-t from-rose-600 to-fuchsia-400 inline-block" />
+                      <span className="font-semibold text-rose-600 dark:text-rose-400">Tally Flagged</span>
+                    </div>
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    <span className="w-3.5 h-0.5 rounded-full bg-amber-400 inline-block" />
+                    <span className="font-semibold text-amber-600 dark:text-amber-400">MoM Comparison Curve</span>
+                  </div>
+                </div>
+
+                {/* Cursor Tooltip */}
+                {hoveredMonthData && (
+                  <div
+                    style={getDynamicTooltipStyle(monthlyTooltipPos, monthlyChartContainerRef)}
+                    className="p-3.5 rounded-2xl bg-white/95 dark:bg-[#070b14]/95 text-slate-900 dark:text-white border border-emerald-500/35 shadow-xl backdrop-blur-md text-xs space-y-1.5 w-[250px] select-none pointer-events-none"
+                  >
+                    <div className="font-extrabold text-emerald-600 dark:text-emerald-400 text-sm flex items-center justify-between gap-2">
+                      <span className="truncate">{hoveredMonthData.label}</span>
+                      <Badge className="bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[10px] font-mono">
+                        {hoveredMonthData.count} docs
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-200/70 dark:border-slate-800/70">
+                      <span className="text-slate-500 dark:text-slate-400">Total Share:</span>
+                      <strong className="font-mono text-cyan-600 dark:text-cyan-400">{hoveredMonthData.sharePct}%</strong>
+                    </div>
+                    {tallyOverlayVisible && (
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-rose-600 dark:text-rose-400 font-semibold">Tally Flagged:</span>
+                        <strong className="font-mono text-rose-600 dark:text-rose-300">
+                          {hoveredMonthData.flagged} ({hoveredMonthData.flaggedRatePct}%)
+                        </strong>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="text-slate-500 dark:text-slate-400">MoM Change:</span>
+                      <strong className={cn('font-mono', hoveredMonthData.isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400')}>
+                        {hoveredMonthData.isBaseline
+                          ? 'Baseline Month'
+                          : `${hoveredMonthData.deltaDocs >= 0 ? `+${hoveredMonthData.deltaDocs}` : hoveredMonthData.deltaDocs} (${hoveredMonthData.deltaPct >= 0 ? '+' : ''}${hoveredMonthData.deltaPct}%)`}
+                      </strong>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] pt-1 border-t border-slate-100 dark:border-slate-800/50">
+                      <span className="text-slate-500 dark:text-slate-400">Mean Accuracy:</span>
+                      <strong className="font-mono text-emerald-600 dark:text-emerald-400">{hoveredMonthData.avgConfidence}%</strong>
+                    </div>
+                  </div>
+                )}
+
+                <div className="w-full overflow-x-auto pb-1">
+                  {(() => {
+                    const svgW = Math.max(620, 80 + monthlyTelemetry.length * 95);
+                    const svgH = 290;
+                    const baseY = 225;
+                    const topY = 36;
+                    const maxBarH = baseY - topY;
+                    const availW = svgW - 80;
+                    const colW = availW / monthlyTelemetry.length;
+
+                    const mPts = monthlyTelemetry.map((m, idx) => {
+                      const cx = 56 + idx * colW + colW / 2;
+                      const cy = baseY - (m.count / maxMonthCount) * maxBarH;
+                      return { cx, cy };
+                    });
+                    let mTrendD = '';
+                    if (mPts.length === 1) {
+                      mTrendD = `M ${mPts[0].cx - 28} ${mPts[0].cy} L ${mPts[0].cx + 28} ${mPts[0].cy}`;
+                    } else if (mPts.length > 1) {
+                      mTrendD = `M ${mPts[0].cx} ${mPts[0].cy}`;
+                      for (let i = 0; i < mPts.length - 1; i++) {
+                        const midX = (mPts[i].cx + mPts[i + 1].cx) / 2;
+                        mTrendD += ` C ${midX} ${mPts[i].cy}, ${midX} ${mPts[i + 1].cy}, ${mPts[i + 1].cx} ${mPts[i + 1].cy}`;
+                      }
+                    }
+
+                    return (
+                      <div style={{ minWidth: monthlyTelemetry.length > 6 ? `${svgW}px` : '100%' }}>
+                        <svg viewBox={`0 0 ${svgW} ${svgH}`} className="w-full h-[290px] select-none">
+                          <defs>
+                            <linearGradient id="monthlyEmeraldBarGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#34d399" />
+                              <stop offset="100%" stopColor="#0d9488" />
+                            </linearGradient>
+                            <linearGradient id="monthlyTallyRoseBarGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="0%" stopColor="#fb7185" />
+                              <stop offset="100%" stopColor="#c026d3" />
+                            </linearGradient>
+                            <filter id="emeraldBarGlow" x="-30%" y="-30%" width="160%" height="160%">
+                              <feDropShadow dx="0" dy="4" stdDeviation="5" floodColor="#10b981" floodOpacity="0.45" />
+                            </filter>
+                          </defs>
+
+                          {[0, 0.25, 0.5, 0.75, 1].map((pct, i) => {
+                            const y = baseY - pct * maxBarH;
+                            const val = Math.round(maxMonthCount * pct);
+                            return (
+                              <g key={i}>
+                                <line
+                                  x1="48"
+                                  y1={y}
+                                  x2={svgW - 18}
+                                  y2={y}
+                                  stroke="currentColor"
+                                  strokeDasharray="4 4"
+                                  className="text-slate-200 dark:text-slate-800/80"
+                                  strokeWidth="1"
+                                />
+                                <text x="42" y={y + 3} textAnchor="end" className="fill-slate-400 dark:fill-slate-500 font-mono text-[11px] font-bold">
+                                  {val}
+                                </text>
+                              </g>
+                            );
+                          })}
+
+                          <line x1="48" y1={baseY} x2={svgW - 18} y2={baseY} stroke="currentColor" strokeWidth="1.5" className="text-slate-200 dark:text-slate-700/80" />
+
+                          {monthlyTelemetry.map((m, idx) => {
+                            const cx = 56 + idx * colW + colW / 2;
+                            const isHovered = hoveredMonthData?.monthKey === m.monthKey;
+                            const mainW = tallyOverlayVisible ? Math.min(34, Math.max(18, colW * 0.3)) : Math.min(46, Math.max(24, colW * 0.44));
+                            const subW = Math.min(24, Math.max(14, colW * 0.22));
+                            const mainH = Math.max(10, (m.count / maxMonthCount) * maxBarH);
+                            const mainX = tallyOverlayVisible ? cx - mainW - 3 : cx - mainW / 2;
+                            const mainY = baseY - mainH;
+                            const subH = m.flagged > 0 ? Math.max(6, (m.flagged / maxMonthCount) * maxBarH) : 0;
+                            const subX = cx + 3;
+                            const subY = baseY - subH;
+                            const shortMonth = (() => {
+                              try {
+                                const [yy, mm] = m.monthKey.split('-').map(Number);
+                                return new Date(yy, mm - 1, 1).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+                              } catch {
+                                return m.monthKey;
+                              }
+                            })();
+
+                            return (
+                              <g
+                                key={m.monthKey}
+                                onMouseEnter={(e) => {
+                                  const rect = monthlyChartContainerRef.current?.getBoundingClientRect();
+                                  if (rect) setMonthlyTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                                  setHoveredMonthData({ ...m, isBaseline: idx === 0 });
+                                }}
+                                onMouseMove={(e) => {
+                                  const rect = monthlyChartContainerRef.current?.getBoundingClientRect();
+                                  if (rect) setMonthlyTooltipPos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+                                }}
+                                onMouseLeave={() => setHoveredMonthData(null)}
+                                className="cursor-pointer"
+                              >
+                                <rect x={cx - colW / 2} y="16" width={colW} height={baseY + 55} fill="transparent" />
+                                {isHovered && (
+                                  <rect
+                                    x={cx - colW / 2 + 4}
+                                    y={topY - 8}
+                                    width={colW - 8}
+                                    height={maxBarH + 12}
+                                    rx="10"
+                                    className="fill-emerald-500/10 dark:fill-emerald-500/15"
+                                  />
+                                )}
+
+                                <rect
+                                  x={mainX}
+                                  y={mainY}
+                                  width={mainW}
+                                  height={mainH}
+                                  rx="6"
+                                  fill="url(#monthlyEmeraldBarGrad)"
+                                  filter={isHovered ? 'url(#emeraldBarGlow)' : undefined}
+                                  className={cn('transition-all duration-200', isHovered ? 'opacity-100' : 'opacity-90')}
+                                />
+                                <text
+                                  x={mainX + mainW / 2}
+                                  y={mainY - 7}
+                                  textAnchor="middle"
+                                  className="font-mono text-[11px] font-black fill-emerald-600 dark:fill-emerald-300"
+                                >
+                                  {m.count}
+                                </text>
+
+                                {tallyOverlayVisible && subH > 0 && (
+                                  <>
+                                    <rect
+                                      x={subX}
+                                      y={subY}
+                                      width={subW}
+                                      height={subH}
+                                      rx="5"
+                                      fill="url(#monthlyTallyRoseBarGrad)"
+                                      className={cn('transition-all duration-200', isHovered ? 'opacity-100' : 'opacity-90')}
+                                    />
+                                    <text
+                                      x={subX + subW / 2}
+                                      y={subY - 6}
+                                      textAnchor="middle"
+                                      className="font-mono text-[10px] font-bold fill-rose-600 dark:fill-rose-400"
+                                    >
+                                      {m.flagged}
+                                    </text>
+                                  </>
+                                )}
+
+                                <text
+                                  x={cx}
+                                  y={baseY + 21}
+                                  textAnchor="middle"
+                                  className={cn(
+                                    'text-[11px] font-extrabold select-none',
+                                    isHovered ? 'fill-emerald-500' : 'fill-slate-800 dark:fill-slate-200'
+                                  )}
+                                >
+                                  {shortMonth}
+                                </text>
+                                <text x={cx} y={baseY + 36} textAnchor="middle" className="text-[10px] font-mono fill-slate-500 dark:fill-slate-400 select-none">
+                                  {m.sharePct}% share
+                                </text>
+                                <text
+                                  x={cx}
+                                  y={baseY + 50}
+                                  textAnchor="middle"
+                                  className={cn(
+                                    'text-[9.5px] font-mono font-bold select-none',
+                                    idx === 0
+                                      ? 'fill-slate-400 dark:fill-slate-500'
+                                      : m.isPositive
+                                        ? 'fill-emerald-600 dark:fill-emerald-400'
+                                        : 'fill-rose-600 dark:fill-rose-400'
+                                  )}
+                                >
+                                  {idx === 0 ? 'Baseline' : `${m.isPositive ? '+' : ''}${m.deltaPct}% MoM`}
+                                </text>
+                              </g>
+                            );
+                          })}
+
+                          {/* MoM Trajectory Line */}
+                          {mTrendD && (
+                            <path
+                              d={mTrendD}
+                              fill="none"
+                              stroke="#f59e0b"
+                              strokeWidth="2.25"
+                              strokeDasharray="5 3"
+                              strokeLinecap="round"
+                              className="pointer-events-none opacity-85"
+                            />
+                          )}
+                          {mPts.map((pt, idx) => (
+                            <circle
+                              key={`mo-dot-${idx}`}
+                              cx={pt.cx}
+                              cy={pt.cy}
+                              r="3.5"
+                              fill="#f59e0b"
+                              stroke="#ffffff"
+                              strokeWidth="1.5"
+                              className="pointer-events-none"
+                            />
+                          ))}
+                        </svg>
+                      </div>
+                    );
+                  })()}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* ========================================================
            TELEMETRY CHART 3: MONTHLY INCREMENT & DECREMENT ANALYSIS
            ======================================================== */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -2452,12 +3301,19 @@ export function StatisticsAnalyticsDeck({
                     />
                   </div>
 
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1">
-                    {idx === 0
-                      ? 'Baseline observation month'
-                      : m.isPositive
-                      ? `+${m.deltaDocs} declarations increment`
-                      : `${m.deltaDocs} declarations decrement`}
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-1 space-y-0.5">
+                    <div>
+                      {idx === 0
+                        ? 'Baseline observation month'
+                        : m.isPositive
+                        ? `+${m.deltaDocs} declarations increment`
+                        : `${m.deltaDocs} declarations decrement`}
+                    </div>
+                    {tallyOverlayVisible && (
+                      <div className="text-[10.5px] font-mono font-semibold text-rose-600 dark:text-rose-400">
+                        Tally Flagged: {m.flagged} ({m.flaggedRatePct}%)
+                      </div>
+                    )}
                   </div>
                 </div>
               );

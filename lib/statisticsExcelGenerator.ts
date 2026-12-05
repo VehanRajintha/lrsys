@@ -134,6 +134,7 @@ export async function generateStatisticsExcel(
     endDate,
     filteredRecords,
     dailyData,
+    weeklyData,
     monthlyTelemetry,
     metrics,
     topConsignees,
@@ -649,7 +650,8 @@ export async function generateStatisticsExcel(
 
   // Monthly Progression Table below Daily Table
   const monthSectionRow = totalRowNum + 3;
-  wsDaily.mergeCells(monthSectionRow, 1, monthSectionRow, 9);
+  const monthColCount = includeTally ? 10 : 9;
+  wsDaily.mergeCells(monthSectionRow, 1, monthSectionRow, monthColCount);
   const mBanner = wsDaily.getCell(monthSectionRow, 1);
   mBanner.value = 'MONTHLY INCREMENT / DECREMENT PROGRESSION TELEMETRY';
   mBanner.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
@@ -660,7 +662,9 @@ export async function generateStatisticsExcel(
   const mHdrRowNum = monthSectionRow + 1;
   const mHdrRow = wsDaily.getRow(mHdrRowNum);
   mHdrRow.height = 24;
-  const mHeaders = ['#', 'Month', 'Declarations', 'Share of Total', 'MoM Delta', 'MoM Growth %', 'Mean OCR Accuracy', 'Trend Status', 'Notes'];
+  const mHeaders = includeTally
+    ? ['#', 'Month', 'Declarations', 'Share of Total', 'MoM Delta', 'MoM Growth %', 'Mean OCR Accuracy', 'Trend Status', 'Notes', 'Tally Flagged']
+    : ['#', 'Month', 'Declarations', 'Share of Total', 'MoM Delta', 'MoM Growth %', 'Mean OCR Accuracy', 'Trend Status', 'Notes'];
   mHeaders.forEach((h, idx) => {
     const cell = mHdrRow.getCell(idx + 1);
     cell.value = h;
@@ -678,6 +682,9 @@ export async function generateStatisticsExcel(
             monthKey: startDate.slice(0, 7),
             label: startDate.slice(0, 7),
             count: 0,
+            flagged: 0,
+            flaggedRatePct: 0,
+            cumulative: 0,
             deltaDocs: 0,
             deltaPct: 0,
             isPositive: true,
@@ -739,12 +746,124 @@ export async function generateStatisticsExcel(
         : `${m.deltaDocs} declarations decrement`;
     row.getCell(9).alignment = { horizontal: 'left', vertical: 'middle' };
 
-    for (let c = 1; c <= 9; c++) {
+    if (includeTally) {
+      row.getCell(10).value = m.flagged || 0;
+      row.getCell(10).numFmt = '#,##0';
+      row.getCell(10).font = { name: FONT_NAME, size: 10.5, bold: true, color: { argb: 'FFE11D48' } };
+      row.getCell(10).alignment = { horizontal: 'center', vertical: 'middle' };
+    }
+
+    for (let c = 1; c <= monthColCount; c++) {
       row.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgArgb } };
       row.getCell(c).border = thinBorder('FFE2E8F0');
     }
   });
   const monthEndRow = monthStartRow + safeMonths.length - 1;
+
+  // Weekly CusDec Volume Telemetry Table below Monthly Table
+  const weekSectionRow = monthEndRow + 3;
+  const weekColCount = includeTally ? 10 : 9;
+  wsDaily.mergeCells(weekSectionRow, 1, weekSectionRow, weekColCount);
+  const wBanner = wsDaily.getCell(weekSectionRow, 1);
+  wBanner.value = 'WEEKLY CUSDEC VOLUME & WOW PROGRESSION TELEMETRY (MON - SUN)';
+  wBanner.font = { name: FONT_NAME, size: 11, bold: true, color: { argb: 'FFFFFFFF' } };
+  wBanner.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF312E81' } };
+  wBanner.alignment = { vertical: 'middle', horizontal: 'left', indent: 1 };
+  wsDaily.getRow(weekSectionRow).height = 24;
+
+  const wHdrRowNum = weekSectionRow + 1;
+  const wHdrRow = wsDaily.getRow(wHdrRowNum);
+  wHdrRow.height = 24;
+  const wHeaders = includeTally
+    ? ['#', 'Week Label', 'Date Span', 'Weekly Declarations', 'Cumulative', 'Active Days', 'Avg / Day', 'WoW Delta', 'Mean Accuracy', 'Tally Flagged']
+    : ['#', 'Week Label', 'Date Span', 'Weekly Declarations', 'Cumulative', 'Active Days', 'Avg / Day', 'WoW Delta', 'Mean Accuracy'];
+  wHeaders.forEach((h, idx) => {
+    const cell = wHdrRow.getCell(idx + 1);
+    cell.value = h;
+    cell.font = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF4F46E5' } };
+    cell.alignment = { vertical: 'middle', horizontal: idx === 1 || idx === 2 ? 'left' : 'center' };
+    cell.border = thinBorder('FF94A3B8');
+  });
+
+  const safeWeeks =
+    weeklyData.length > 0
+      ? weeklyData
+      : [
+          {
+            weekKey: 'N/A',
+            weekLabel: 'No Active Week',
+            shortLabel: '—',
+            startDate,
+            endDate,
+            total: 0,
+            flagged: 0,
+            bothMatched: 0,
+            consigneeOnly: 0,
+            activeDays: 0,
+            avgPerActiveDay: 0,
+            cumulative: 0,
+            flaggedCumulative: 0,
+            weekDelta: 0,
+            weekDeltaPct: 0,
+            avgConfidence: 0,
+          },
+        ];
+
+  const weekStartRow = wHdrRowNum + 1;
+  safeWeeks.forEach((w, idx) => {
+    const rNum = weekStartRow + idx;
+    const row = wsDaily.getRow(rNum);
+    row.height = 22;
+    const bgArgb = idx % 2 === 0 ? 'FFFFFFFF' : 'FFF8FAFC';
+
+    row.getCell(1).value = idx + 1;
+    row.getCell(1).alignment = { horizontal: 'center', vertical: 'middle' };
+
+    row.getCell(2).value = w.weekLabel;
+    row.getCell(2).font = { name: FONT_NAME, size: 10, bold: true, color: { argb: 'FF312E81' } };
+    row.getCell(2).alignment = { horizontal: 'left', vertical: 'middle' };
+
+    row.getCell(3).value = `${w.startDate} to ${w.endDate}`;
+    row.getCell(3).alignment = { horizontal: 'left', vertical: 'middle' };
+
+    row.getCell(4).value = w.total;
+    row.getCell(4).numFmt = '#,##0';
+    row.getCell(4).font = { name: FONT_NAME, size: 10.5, bold: true, color: { argb: 'FF4F46E5' } };
+    row.getCell(4).alignment = { horizontal: 'center', vertical: 'middle' };
+
+    row.getCell(5).value = w.cumulative;
+    row.getCell(5).numFmt = '#,##0';
+    row.getCell(5).alignment = { horizontal: 'center', vertical: 'middle' };
+
+    row.getCell(6).value = w.activeDays;
+    row.getCell(6).alignment = { horizontal: 'center', vertical: 'middle' };
+
+    row.getCell(7).value = w.avgPerActiveDay;
+    row.getCell(7).numFmt = '0.0';
+    row.getCell(7).alignment = { horizontal: 'center', vertical: 'middle' };
+
+    row.getCell(8).value = idx === 0 ? 0 : w.weekDelta;
+    row.getCell(8).numFmt = '+#,##0;-#,##0;0';
+    row.getCell(8).alignment = { horizontal: 'center', vertical: 'middle' };
+
+    row.getCell(9).value = w.avgConfidence / 100;
+    row.getCell(9).numFmt = '0%';
+    row.getCell(9).alignment = { horizontal: 'center', vertical: 'middle' };
+
+    if (includeTally) {
+      row.getCell(10).value = w.flagged;
+      row.getCell(10).numFmt = '#,##0';
+      row.getCell(10).font = { name: FONT_NAME, size: 10.5, bold: true, color: { argb: 'FFE11D48' } };
+      row.getCell(10).alignment = { horizontal: 'center', vertical: 'middle' };
+    }
+
+    for (let c = 1; c <= weekColCount; c++) {
+      row.getCell(c).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bgArgb } };
+      row.getCell(c).border = thinBorder('FFE2E8F0');
+    }
+  });
+  const weekEndRow = weekStartRow + safeWeeks.length - 1;
 
   // ============================================================================
   // SHEET 3: CATEGORY LEADERS (Commodities, OCR Fidelity, Top Consignees & Declarants)
@@ -1353,31 +1472,77 @@ export async function generateStatisticsExcel(
     cardBorderColor: '6EE7B7',
   });
 
-  // CHART 6 (Sheet 2: Daily Telemetry): Monthly Comparison Column Chart right below Monthly Table
-  const monthChartFromRow = monthEndRow + 2;
-  for (let r = monthChartFromRow + 1; r <= monthChartFromRow + 17; r++) {
+  // CHART 6 (Sheet 2: Daily Telemetry): Monthly Volume Comparison Column Chart (with Tally Flagged comparison)
+  const dailyChartsFromRow = weekEndRow + 2;
+  for (let r = dailyChartsFromRow + 1; r <= dailyChartsFromRow + 17; r++) {
     wsDaily.getRow(r).height = 18;
+  }
+  const monthChartSeries = [
+    {
+      name: 'Monthly Declarations',
+      nameFormula: `'Daily Telemetry'!$C$${mHdrRowNum}`,
+      valuesFormula: `'Daily Telemetry'!$C$${monthStartRow}:$C$${monthEndRow}`,
+      values: safeMonths.map((m) => m.count),
+      color: '10B981',
+      pointColors: safeMonths.map((_, i) => PALETTE_MULTI[i % PALETTE_MULTI.length]),
+    },
+  ];
+  if (includeTally) {
+    monthChartSeries.push({
+      name: 'Tally Flagged',
+      nameFormula: `'Daily Telemetry'!$J$${mHdrRowNum}`,
+      valuesFormula: `'Daily Telemetry'!$J$${monthStartRow}:$J$${monthEndRow}`,
+      values: safeMonths.map((m) => m.flagged || 0),
+      color: 'E11D48',
+      pointColors: safeMonths.map(() => 'E11D48'),
+    });
   }
   charts.push({
     sheetIndex: 2,
     type: 'column',
-    title: 'Monthly Declaration Volume Progression',
-    anchor: { fromCol: 0, fromRow: monthChartFromRow, toCol: 9, toRow: monthChartFromRow + 16 },
+    title: 'Monthly Declaration Volume Comparison',
+    anchor: { fromCol: 0, fromRow: dailyChartsFromRow, toCol: 5, toRow: dailyChartsFromRow + 16 },
     categoriesFormula: `'Daily Telemetry'!$B$${monthStartRow}:$B$${monthEndRow}`,
     categories: safeMonths.map((m) => m.label),
-    series: [
-      {
-        name: 'Monthly Declarations',
-        nameFormula: `'Daily Telemetry'!$C$${mHdrRowNum}`,
-        valuesFormula: `'Daily Telemetry'!$C$${monthStartRow}:$C$${monthEndRow}`,
-        values: safeMonths.map((m) => m.count),
-        color: '1D4ED8',
-        pointColors: safeMonths.map((_, i) => PALETTE_MULTI[i % PALETTE_MULTI.length]),
-      },
-    ],
-    legendPos: 'none',
+    series: monthChartSeries,
+    legendPos: includeTally ? 't' : 'none',
     showValLabels: true,
     cardBorderColor: '93C5FD',
+    plotFillColor: 'F8FAFC',
+  });
+
+  // CHART 8 (Sheet 2: Daily Telemetry, Right): Weekly CusDec Volume Column Chart
+  const weekChartSeries = [
+    {
+      name: 'Weekly Declarations',
+      nameFormula: `'Daily Telemetry'!$D$${wHdrRowNum}`,
+      valuesFormula: `'Daily Telemetry'!$D$${weekStartRow}:$D$${weekEndRow}`,
+      values: safeWeeks.map((w) => w.total),
+      color: '6366F1',
+      pointColors: safeWeeks.map((_, i) => PALETTE_MULTI[(i + 2) % PALETTE_MULTI.length]),
+    },
+  ];
+  if (includeTally) {
+    weekChartSeries.push({
+      name: 'Tally Flagged',
+      nameFormula: `'Daily Telemetry'!$J$${wHdrRowNum}`,
+      valuesFormula: `'Daily Telemetry'!$J$${weekStartRow}:$J$${weekEndRow}`,
+      values: safeWeeks.map((w) => w.flagged),
+      color: 'E11D48',
+      pointColors: safeWeeks.map(() => 'E11D48'),
+    });
+  }
+  charts.push({
+    sheetIndex: 2,
+    type: 'column',
+    title: 'Weekly CusDec Volume Breakdown',
+    anchor: { fromCol: 5, fromRow: dailyChartsFromRow, toCol: 10, toRow: dailyChartsFromRow + 16 },
+    categoriesFormula: `'Daily Telemetry'!$B$${weekStartRow}:$B$${weekEndRow}`,
+    categories: safeWeeks.map((w) => w.weekLabel),
+    series: weekChartSeries,
+    legendPos: includeTally ? 't' : 'none',
+    showValLabels: true,
+    cardBorderColor: 'A5B4FC',
     plotFillColor: 'F8FAFC',
   });
 

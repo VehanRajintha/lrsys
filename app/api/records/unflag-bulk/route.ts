@@ -5,19 +5,12 @@ import { getServerSession } from '@/lib/auth';
 export const dynamic = 'force-dynamic';
 
 /**
- * Bulk unflag or re-flag multiple CusDec entries.
- * Strictly restricted to Inspector of Customs (IC) role.
+ * Bulk unflag or re-flag multiple CusDec entries (available to any authenticated user).
  */
 export async function POST(request: NextRequest) {
   const session = await getServerSession();
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized: Session required.' }, { status: 401 });
-  }
-  if (session.role !== 'IC') {
-    return NextResponse.json(
-      { error: 'Forbidden: Only Inspector of Customs (IC) role can unflag or re-flag CusDec entries.' },
-      { status: 403 }
-    );
   }
 
   const body = await request.json().catch(() => ({}));
@@ -27,7 +20,7 @@ export async function POST(request: NextRequest) {
   }
 
   const unflagged = body.unflagged !== undefined ? Boolean(body.unflagged) : true;
-  const actor = session.fullName || session.username || 'IC Officer';
+  const actor = session.fullName || session.username || session.role || 'Officer';
   const count = await db.setBulkTallyUnflagged(ids, unflagged, actor);
 
   return NextResponse.json({

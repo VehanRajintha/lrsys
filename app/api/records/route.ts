@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as db from '@/lib/db';
 import { getServerSession } from '@/lib/auth';
-import { stripTallyFlagFromRecords } from '@/lib/organizationRegistry';
 
 export const dynamic = 'force-dynamic';
 export const revalidate = 0;
@@ -10,9 +9,6 @@ export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const status = searchParams.get('status');
   const search = searchParams.get('search');
-
-  const session = await getServerSession();
-  const isIC = session?.role === 'IC';
 
   let records = await db.getFreshRecords();
 
@@ -32,7 +28,7 @@ export async function GET(request: NextRequest) {
   }
 
   return NextResponse.json({
-    records: isIC ? records : stripTallyFlagFromRecords(records),
+    records,
     stats: db.getStats()
   }, {
     headers: {
