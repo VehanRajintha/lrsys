@@ -14,12 +14,6 @@ export async function GET(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized: Session required.' }, { status: 401 });
     }
-    if (session.role !== 'IC') {
-      return NextResponse.json(
-        { error: 'Forbidden: Flagged declarations export is restricted to Inspector of Customs (IC) role.' },
-        { status: 403 }
-      );
-    }
 
     const { searchParams } = new URL(request.url);
     const dateParam = searchParams.get('date')?.trim();

@@ -23,9 +23,31 @@ export interface MonthlyStatRow {
   monthKey: string;
   label: string;
   count: number;
+  flagged: number;
+  flaggedRatePct: number;
+  cumulative: number;
   deltaDocs: number;
   deltaPct: number;
   isPositive: boolean;
+  avgConfidence: number;
+}
+
+export interface WeeklyStatRow {
+  weekKey: string;
+  weekLabel: string;
+  shortLabel: string;
+  startDate: string;
+  endDate: string;
+  total: number;
+  flagged: number;
+  bothMatched: number;
+  consigneeOnly: number;
+  activeDays: number;
+  avgPerActiveDay: number;
+  cumulative: number;
+  flaggedCumulative: number;
+  weekDelta: number;
+  weekDeltaPct: number;
   avgConfidence: number;
 }
 
@@ -66,6 +88,7 @@ export interface StatisticsSummary {
   filteredRecords: CusDecRecord[];
   previousPeriodRecords: CusDecRecord[];
   dailyData: DailyStatRow[];
+  weeklyData: WeeklyStatRow[];
   monthlyTelemetry: MonthlyStatRow[];
   metrics: StatisticsAggregateMetrics;
   topConsignees: EntityStatRow[];
@@ -117,6 +140,49 @@ export function formatStatsMonthLabel(yearMonthStr: string): string {
   } catch {
     return yearMonthStr;
   }
+}
+
+/**
+ * Compute Monday-to-Sunday ISO week bucket metadata from a YYYY-MM-DD date string.
+ */
+export function getWeekBucketInfo(isoDateStr: string): {
+  weekKey: string;
+  weekLabel: string;
+  shortLabel: string;
+  startDate: string;
+  endDate: string;
+} {
+  const [y, m, d] = isoDateStr.split('-').map(Number);
+  const utc = new Date(Date.UTC(y, m - 1, d));
+  const dayNum = utc.getUTCDay() || 7; // 1=Mon .. 7=Sun
+
+  const monday = new Date(utc);
+  monday.setUTCDate(utc.getUTCDate() - (dayNum - 1));
+
+  const sunday = new Date(monday);
+  sunday.setUTCDate(monday.getUTCDate() + 6);
+
+  // ISO week number via Thursday in current week
+  const thursday = new Date(monday);
+  thursday.setUTCDate(monday.getUTCDate() + 3);
+  const isoYear = thursday.getUTCFullYear();
+  const jan1 = new Date(Date.UTC(isoYear, 0, 1));
+  const weekNum = Math.ceil(((thursday.getTime() - jan1.getTime()) / 86400000 + 1) / 7);
+  const weekTag = `W${String(weekNum).padStart(2, '0')}`;
+  const weekKey = `${isoYear}-${weekTag}`;
+
+  const startDate = monday.toISOString().slice(0, 10);
+  const endDate = sunday.toISOString().slice(0, 10);
+
+  const startLabel = monday.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const endMonthSame = monday.getUTCMonth() === sunday.getUTCMonth();
+  const endLabel = endMonthSame
+    ? String(sunday.getUTCDate())
+    : sunday.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+
+  const shortLabel = `${startLabel}–${endLabel}`;
+  const weekLabel = `${weekTag} (${shortLabel})`;
+  return { weekKey, weekLabel, shortLabel, startDate, endDate };
 }
 
 export function getCommodityCategory(desc?: string): string {
@@ -313,31 +379,119 @@ export function computeStatisticsSummary(params: {
     };
   });
 
+  // Weekly aggregation inside active window (Monday - Sunday buckets)
+  const weekMap = new Map<
+    string,
+    {
+      weekKey: string;
+      weekLabel: string;
+      shortLabel: string;
+      startDate: string;
+      endDate: string;
+      total: number;
+      flagged: number;
+      bothMatched: number;
+      consigneeOnly: number;
+      daysSet: Set<string>;
+      confidenceSum: number;
+    }
+  >();
+
+  filteredRecords.forEach((r) => {
+    const d = parseRecordDate(r, dateBasis);
+    if (!d || d === 'Unassigned' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    const info = getWeekBucketInfo(d);
+    if (!weekMap.has(info.weekKey)) {
+      weekMap.set(info.weekKey, {
+        ...info,
+        total: 0,
+        flagged: 0,
+        bothMatched: 0,
+        consigneeOnly: 0,
+        daysSet: new Set<string>(),
+        confidenceSum: 0,
+      });
+    }
+    const wItem = weekMap.get(info.weekKey)!;
+    wItem.total++;
+    wItem.daysSet.add(d);
+    if (r.tallyFlag?.isFlagged) {
+      wItem.flagged++;
+      if (r.tallyFlag.matchType === 'CONSIGNEE_AND_DECLARANT') {
+        wItem.bothMatched++;
+      } else {
+        wItem.consigneeOnly++;
+      }
+    }
+    wItem.confidenceSum += Number(r.confidence || 0);
+  });
+
+  const sortedWeeks = Array.from(weekMap.values()).sort((a, b) => a.startDate.localeCompare(b.startDate));
+  let weekCum = 0;
+  let weekFlaggedCum = 0;
+  const weeklyData: WeeklyStatRow[] = sortedWeeks.map((w, idx) => {
+    weekCum += w.total;
+    weekFlaggedCum += w.flagged;
+    const prevTotal = idx > 0 ? sortedWeeks[idx - 1].total : w.total;
+    const weekDelta = w.total - prevTotal;
+    const weekDeltaPct = prevTotal > 0 ? Math.round(((w.total - prevTotal) / prevTotal) * 1000) / 10 : 0;
+    const activeDays = w.daysSet.size || 1;
+    const avgPerActiveDay = Math.round((w.total / activeDays) * 10) / 10;
+    const avgConfidence = w.total > 0 ? Math.round(w.confidenceSum / w.total) : 0;
+    return {
+      weekKey: w.weekKey,
+      weekLabel: w.weekLabel,
+      shortLabel: w.shortLabel,
+      startDate: w.startDate,
+      endDate: w.endDate,
+      total: w.total,
+      flagged: w.flagged,
+      bothMatched: w.bothMatched,
+      consigneeOnly: w.consigneeOnly,
+      activeDays,
+      avgPerActiveDay,
+      cumulative: weekCum,
+      flaggedCumulative: weekFlaggedCum,
+      weekDelta,
+      weekDeltaPct,
+      avgConfidence,
+    };
+  });
+
   // Monthly telemetry across full record set (matching UI StatisticsAnalyticsDeck)
-  const monthMap = new Map<string, { monthKey: string; count: number; confidenceSum: number }>();
+  const monthMap = new Map<string, { monthKey: string; count: number; flagged: number; confidenceSum: number }>();
   records.forEach((r) => {
     const d = parseRecordDate(r, dateBasis);
     if (!d) return;
     const monthKey = d.slice(0, 7);
     if (!monthMap.has(monthKey)) {
-      monthMap.set(monthKey, { monthKey, count: 0, confidenceSum: 0 });
+      monthMap.set(monthKey, { monthKey, count: 0, flagged: 0, confidenceSum: 0 });
     }
     const mItem = monthMap.get(monthKey)!;
     mItem.count++;
+    if (r.tallyFlag?.isFlagged) {
+      mItem.flagged++;
+    }
     mItem.confidenceSum += Number(r.confidence || 0);
   });
 
   const sortedMonths = Array.from(monthMap.values()).sort((a, b) => a.monthKey.localeCompare(b.monthKey));
+  let monthCum = 0;
   const monthlyTelemetry: MonthlyStatRow[] = sortedMonths.map((m, idx) => {
+    monthCum += m.count;
     const prevCount = idx > 0 ? sortedMonths[idx - 1].count : m.count;
     const deltaDocs = m.count - prevCount;
     const deltaPct = prevCount > 0 ? Math.round(((m.count - prevCount) / prevCount) * 1000) / 10 : 0;
     const avgConfidence = m.count > 0 ? Math.round(m.confidenceSum / m.count) : 0;
+    const flaggedRatePct = m.count > 0 ? Math.round((m.flagged / m.count) * 1000) / 10 : 0;
 
     return {
       monthKey: m.monthKey,
       label: formatStatsMonthLabel(m.monthKey),
       count: m.count,
+      flagged: m.flagged,
+      flaggedRatePct,
+      cumulative: monthCum,
       deltaDocs,
       deltaPct,
       isPositive: deltaDocs >= 0,
@@ -510,6 +664,7 @@ export function computeStatisticsSummary(params: {
     filteredRecords,
     previousPeriodRecords,
     dailyData,
+    weeklyData,
     monthlyTelemetry,
     metrics,
     topConsignees,

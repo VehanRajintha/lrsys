@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as db from '@/lib/db';
 import { getServerSession } from '@/lib/auth';
-import { stripTallyFlagFromRecord } from '@/lib/organizationRegistry';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,14 +8,12 @@ export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const session = await getServerSession();
-  const isIC = session?.role === 'IC';
   const { id } = await params;
   const record = db.getRecordById(id);
   if (!record) {
     return NextResponse.json({ error: 'Record not found' }, { status: 404 });
   }
-  return NextResponse.json(isIC ? record : stripTallyFlagFromRecord(record));
+  return NextResponse.json(record);
 }
 
 export async function PUT(
@@ -44,7 +41,7 @@ export async function PUT(
   }
   return NextResponse.json({
     message: 'Record updated successfully',
-    record: role === 'IC' ? updated : stripTallyFlagFromRecord(updated),
+    record: updated,
   });
 }
 

@@ -5,8 +5,7 @@ import { getServerSession } from '@/lib/auth';
 export const dynamic = 'force-dynamic';
 
 /**
- * Unflag or re-flag a single CusDec record.
- * Strictly restricted to Inspector of Customs (IC) role.
+ * Unflag or re-flag a single CusDec record (available to any authenticated user).
  */
 export async function POST(
   request: NextRequest,
@@ -16,17 +15,11 @@ export async function POST(
   if (!session) {
     return NextResponse.json({ error: 'Unauthorized: Session required.' }, { status: 401 });
   }
-  if (session.role !== 'IC') {
-    return NextResponse.json(
-      { error: 'Forbidden: Only Inspector of Customs (IC) role can unflag or re-flag CusDec entries.' },
-      { status: 403 }
-    );
-  }
 
   const { id } = await params;
   const body = await request.json().catch(() => ({}));
   const unflagged = body.unflagged !== undefined ? Boolean(body.unflagged) : true;
-  const actor = session.fullName || session.username || 'IC Officer';
+  const actor = session.fullName || session.username || session.role || 'Officer';
 
   const updated = await db.setRecordTallyUnflagged(id, unflagged, actor);
   if (!updated) {
@@ -35,7 +28,7 @@ export async function POST(
 
   return NextResponse.json({
     message: unflagged
-      ? 'Declaration unflagged cleanly by IC officer.'
+      ? 'Declaration unflagged cleanly.'
       : 'Declaration flag restored cleanly.',
     record: updated,
   });

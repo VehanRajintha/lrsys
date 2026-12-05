@@ -7,7 +7,6 @@ import * as extractor from '@/lib/extractor';
 import { uploadDocumentFile, getStorageStats, incrementStorageCache } from '@/lib/storage';
 import { CusDecRecord } from '@/lib/types';
 import { getServerSession } from '@/lib/auth';
-import { stripTallyFlagFromRecords } from '@/lib/organizationRegistry';
 
 export const maxDuration = 60;
 export const dynamic = 'force-dynamic';
@@ -111,13 +110,12 @@ export async function POST(request: NextRequest) {
       }
 
       const storageStats = await getStorageStats();
-      const exposedRecords = role === 'IC' ? processedRecords : stripTallyFlagFromRecords(processedRecords);
 
       return NextResponse.json({
         success: true,
-        message: `Successfully processed ${exposedRecords.length} document(s)`,
-        records: exposedRecords,
-        record: exposedRecords[0] || null,
+        message: `Successfully processed ${processedRecords.length} document(s)`,
+        records: processedRecords,
+        record: processedRecords[0] || null,
         stats: db.getStats(),
         storageStats
       }, {

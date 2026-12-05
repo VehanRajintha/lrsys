@@ -19,12 +19,6 @@ export async function GET(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized: Session required.' }, { status: 401 });
     }
-    if (session.role !== 'IC') {
-      return NextResponse.json(
-        { error: 'Forbidden: Tally flagging and organization registry access is restricted to Inspector of Customs (IC) role.' },
-        { status: 403 }
-      );
-    }
 
     const { searchParams } = new URL(request.url);
     const query = searchParams.get('q') || '';
@@ -82,12 +76,6 @@ export async function POST(request: NextRequest) {
     const session = await getServerSession();
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized: Session required.' }, { status: 401 });
-    }
-    if (session.role !== 'IC') {
-      return NextResponse.json(
-        { error: 'Forbidden: Updating the organization registry is restricted to Inspector of Customs (IC) role.' },
-        { status: 403 }
-      );
     }
 
     const formData = await request.formData();
