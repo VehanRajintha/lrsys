@@ -20,7 +20,7 @@ export async function GET(request: NextRequest) {
       searchParams.get('trajectoryMode') === 'cumulative' ? 'cumulative' : 'velocity';
     const pieMode: PieMode = searchParams.get('pieMode') === 'fidelity' ? 'fidelity' : 'commodity';
 
-    const records = await db.getFreshRecords();
+    const records = await db.getStatisticsRecords();
     if (!records || records.length === 0) {
       return NextResponse.json(
         { error: 'No declaration records available to export.' },

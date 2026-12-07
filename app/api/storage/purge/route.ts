@@ -11,12 +11,6 @@ export async function POST(request: NextRequest) {
     if (!session) {
       return NextResponse.json({ error: 'Unauthorized. Sign-in required.' }, { status: 401 });
     }
-    if (session.role !== 'DEV') {
-      return NextResponse.json(
-        { error: 'Forbidden: Storage purge operations require Developer/Super Admin privileges.' },
-        { status: 403 }
-      );
-    }
 
     const body = await request.json().catch(() => ({}));
     const action = body.action === 'orphans' ? 'orphans' : 'all';

@@ -7,6 +7,7 @@ import { attachTallyFlagToRecord, attachTallyFlags } from './organizationRegistr
 
 const DATA_DIR = path.join(process.cwd(), 'data');
 const RECORDS_FILE = path.join(DATA_DIR, 'records.json');
+const STATS_HISTORY_FILE = path.join(DATA_DIR, 'stats_history.json');
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 
 try {
@@ -88,6 +89,7 @@ function ensureHistoricalRecords(existing: CusDecRecord[]): CusDecRecord[] {
 
 // In-memory cache
 let recordsCache: CusDecRecord[] = ensureHistoricalRecords(readJsonFile<CusDecRecord[]>(RECORDS_FILE, []));
+let statsHistoryCache: CusDecRecord[] = readJsonFile<CusDecRecord[]>(STATS_HISTORY_FILE, []);
 let settingsCache: Settings = { ...DEFAULT_SETTINGS, ...readJsonFile<Partial<Settings>>(SETTINGS_FILE, {}) };
 
 // Supabase sync tracking
@@ -574,7 +576,33 @@ export async function deleteRecords(ids: string[]): Promise<number> {
   return deletedCount;
 }
 
+export async function getStatisticsRecords(): Promise<CusDecRecord[]> {
+  const active = await getFreshRecords();
+  if (statsHistoryCache.length === 0) {
+    statsHistoryCache = readJsonFile<CusDecRecord[]>(STATS_HISTORY_FILE, []);
+  }
+  if (statsHistoryCache.length === 0) return active;
+
+  const byId = new Map<string, CusDecRecord>();
+  for (const r of statsHistoryCache) {
+    byId.set(r.id, r);
+  }
+  for (const r of active) {
+    byId.set(r.id, r);
+  }
+  return attachTallyFlags(Array.from(byId.values()));
+}
+
 export async function clearAllRecords(): Promise<boolean> {
+  if (recordsCache.length > 0) {
+    const existingIds = new Set(statsHistoryCache.map(r => r.id));
+    const toArchive = stripTransientFields(recordsCache).filter(r => !existingIds.has(r.id));
+    if (toArchive.length > 0) {
+      statsHistoryCache = [...toArchive, ...statsHistoryCache];
+      writeJsonFile(STATS_HISTORY_FILE, statsHistoryCache);
+    }
+  }
+
   recordsCache = [];
   flushRecordsSync();
 

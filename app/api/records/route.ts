@@ -10,7 +10,11 @@ export async function GET(request: NextRequest) {
   const status = searchParams.get('status');
   const search = searchParams.get('search');
 
-  let records = await db.getFreshRecords();
+  const [freshRecords, statisticsRecords] = await Promise.all([
+    db.getFreshRecords(),
+    db.getStatisticsRecords(),
+  ]);
+  let records = freshRecords;
 
   if (status && status !== 'ALL') {
     records = records.filter(r => r.status === status);
@@ -29,6 +33,7 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     records,
+    statisticsRecords,
     stats: db.getStats()
   }, {
     headers: {
