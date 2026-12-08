@@ -100,8 +100,8 @@ export class ProcessingQueue extends EventEmitter {
         extractedRecord.imageUrl = task.imageUrl;
       }
 
-      // Save to persistent storage (auto-merges in-place with debounced I/O)
-      const saved = await db.saveRecord(extractedRecord);
+      // Save to persistent storage (defer full-ledger duplicate sync until batch finishes)
+      const saved = await db.saveRecord(extractedRecord, { deferDuplicateSync: true });
 
       task.status = 'COMPLETED';
       task.record = saved;
@@ -136,6 +136,7 @@ export class ProcessingQueue extends EventEmitter {
     } finally {
       this.inFlight.delete(task.id);
       if (this.queue.length === 0 && this.inFlight.size === 0) {
+        db.syncLedgerDuplicateFlags();
         db.flushRecordsSync();
       }
       this.processNext();
