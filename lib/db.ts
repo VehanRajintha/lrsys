@@ -394,7 +394,10 @@ function findDuplicateIndex(record: Partial<CusDecRecord>): number {
   return recordsCache.findIndex(existing => isDuplicateDeclaration(record, existing));
 }
 
-export async function saveRecord(record: CusDecRecord): Promise<CusDecRecord> {
+export async function saveRecord(
+  record: CusDecRecord,
+  options?: { deferDuplicateSync?: boolean }
+): Promise<CusDecRecord> {
   // Only update in-place if an identical record ID already exists in cache
   const existingById = record.id ? recordsCache.findIndex(r => r.id === record.id) : -1;
   let saved: CusDecRecord;
@@ -428,14 +431,16 @@ export async function saveRecord(record: CusDecRecord): Promise<CusDecRecord> {
     recordsCache.unshift(saved);
   }
 
-  syncLedgerDuplicateFlags();
+  if (!options?.deferDuplicateSync) {
+    syncLedgerDuplicateFlags();
+  }
   scheduleRecordsSave();
 
-  // Await Supabase Sync so data is guaranteed committed in database before responding (if not in local-only storage mode)
+  // Fire-and-forget Supabase Sync so worker slots are freed immediately (if not in local-only storage mode)
   if (isSupabaseConfigured() && !isLocalStorageOnly()) {
     const supabase = getSupabase();
     if (supabase) {
-      await safeSupabaseExec(() => supabase.from('cusdec_records').upsert(recordToRow(saved)), 'saveRecord');
+      void safeSupabaseExec(() => supabase.from('cusdec_records').upsert(recordToRow(saved)), 'saveRecord');
     }
   }
 

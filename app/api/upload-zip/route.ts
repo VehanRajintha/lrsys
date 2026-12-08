@@ -39,10 +39,18 @@ export async function POST(request: NextRequest) {
 
     const allowedExtensions = ['.jpg', '.jpeg', '.png', '.webp', '.pdf'];
 
-    for (const entry of zipEntries) {
-      if (!entry.isDirectory) {
-        const ext = path.extname(entry.entryName).toLowerCase();
-        if (allowedExtensions.includes(ext)) {
+    const validEntries = zipEntries.filter((entry) => {
+      if (entry.isDirectory) return false;
+      const ext = path.extname(entry.entryName).toLowerCase();
+      return allowedExtensions.includes(ext);
+    });
+
+    const UPLOAD_CONCURRENCY = 6;
+    for (let i = 0; i < validEntries.length; i += UPLOAD_CONCURRENCY) {
+      const batch = validEntries.slice(i, i + UPLOAD_CONCURRENCY);
+      const uploadedBatch = await Promise.all(
+        batch.map(async (entry) => {
+          const ext = path.extname(entry.entryName).toLowerCase();
           const cleanName = path.basename(entry.entryName);
           const dataBuf = entry.getData();
           const fileHash = crypto.createHash('md5').update(dataBuf).digest('hex');
@@ -50,15 +58,15 @@ export async function POST(request: NextRequest) {
           const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.pdf' ? 'application/pdf' : 'image/jpeg';
 
           const stored = await uploadDocumentFile(dataBuf, destName, mimeType);
-
-          extractedFiles.push({
+          return {
             filePath: stored.isCloud ? stored.publicUrl : stored.storagePath,
             imageUrl: stored.publicUrl,
             originalName: cleanName,
             fileHash
-          });
-        }
-      }
+          };
+        })
+      );
+      extractedFiles.push(...uploadedBatch);
     }
 
     if (extractedFiles.length === 0) {
