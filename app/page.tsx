@@ -245,6 +245,7 @@ export default function LrsysPortal() {
 
   // Data State
   const [records, setRecords] = useState<CusDecRecord[]>([]);
+  const [statisticsRecords, setStatisticsRecords] = useState<CusDecRecord[]>([]);
   const [selectedRecord, setSelectedRecord] = useState<CusDecRecord | null>(null);
   const [filter, setFilter] = useState<'ALL' | 'NEEDS_REVIEW' | 'VERIFIED' | 'CORRECTED' | 'DUPLICATES'>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
@@ -806,6 +807,9 @@ export default function LrsysPortal() {
             }
             return data.records || [];
           });
+        }
+        if (Array.isArray(data.statisticsRecords)) {
+          setStatisticsRecords(data.statisticsRecords);
         }
 
         if (updateSelection && data.records?.length > 0) {
@@ -3365,7 +3369,7 @@ export default function LrsysPortal() {
              ----------------------------------------------------- */}
           {activeSection === 'stats' && (
             <StatisticsAnalyticsDeck
-              records={records}
+              records={statisticsRecords.length > 0 ? statisticsRecords : records}
               stats={ledgerStats}
               onNavigateToDeclarations={() => setActiveSection('ocr')}
             />

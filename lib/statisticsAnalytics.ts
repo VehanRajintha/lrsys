@@ -58,6 +58,15 @@ export interface EntityStatRow {
   avgConfidence: number;
 }
 
+export interface TallyWatchlistRow {
+  name: string;
+  distinctDays: number;
+  totalFlaggedDocs: number;
+  firstDate: string;
+  lastDate: string;
+  avgConfidence: number;
+}
+
 export interface PieSegmentRow {
   label: string;
   count: number;
@@ -93,6 +102,10 @@ export interface StatisticsSummary {
   metrics: StatisticsAggregateMetrics;
   topConsignees: EntityStatRow[];
   topDeclarants: EntityStatRow[];
+  highVolumeTallyWatchlist: {
+    consignees: TallyWatchlistRow[];
+    declarants: TallyWatchlistRow[];
+  };
   commodityBreakdown: PieSegmentRow[];
   fidelityBreakdown: PieSegmentRow[];
 }
@@ -580,6 +593,79 @@ export function computeStatisticsSummary(params: {
       avgConfidence: info.count > 0 ? Math.round(info.confSum / info.count) : 0,
     }));
 
+  // High-Volume Tally Watchlist (>7 distinct flagged days; same-day repeats count as 1 day)
+  const tallyConsigneeDays = new Map<
+    string,
+    { days: Set<string>; totalFlaggedDocs: number; confSum: number }
+  >();
+  const tallyDeclarantDays = new Map<
+    string,
+    { days: Set<string>; totalFlaggedDocs: number; confSum: number }
+  >();
+
+  filteredRecords.forEach((r) => {
+    if (!r.tallyFlag?.isFlagged) return;
+    const d = parseRecordDate(r, dateBasis);
+    if (!d || d === 'Unassigned' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    const conf = Number(r.confidence || 0);
+
+    const cName = (r.tallyFlag.matchedConsigneeOrg || r.consigneeName || '').trim();
+    if (cName && cName.toUpperCase() !== 'UNKNOWN') {
+      const entry = tallyConsigneeDays.get(cName) || {
+        days: new Set<string>(),
+        totalFlaggedDocs: 0,
+        confSum: 0,
+      };
+      entry.days.add(d);
+      entry.totalFlaggedDocs++;
+      entry.confSum += conf;
+      tallyConsigneeDays.set(cName, entry);
+    }
+
+    if (r.tallyFlag.matchType === 'CONSIGNEE_AND_DECLARANT') {
+      const dName = (r.tallyFlag.matchedDeclarantOrg || r.declarantName || '').trim();
+      if (dName && dName.toUpperCase() !== 'NOT SPECIFIED' && dName.toUpperCase() !== 'UNKNOWN') {
+        const entry = tallyDeclarantDays.get(dName) || {
+          days: new Set<string>(),
+          totalFlaggedDocs: 0,
+          confSum: 0,
+        };
+        entry.days.add(d);
+        entry.totalFlaggedDocs++;
+        entry.confSum += conf;
+        tallyDeclarantDays.set(dName, entry);
+      }
+    }
+  });
+
+  const buildWatchlist = (
+    sourceMap: Map<string, { days: Set<string>; totalFlaggedDocs: number; confSum: number }>
+  ): TallyWatchlistRow[] =>
+    Array.from(sourceMap.entries())
+      .filter(([, info]) => info.days.size > 7)
+      .map(([name, info]) => {
+        const sortedDays = Array.from(info.days).sort();
+        return {
+          name,
+          distinctDays: info.days.size,
+          totalFlaggedDocs: info.totalFlaggedDocs,
+          firstDate: sortedDays[0] || '',
+          lastDate: sortedDays[sortedDays.length - 1] || '',
+          avgConfidence: info.totalFlaggedDocs > 0 ? Math.round(info.confSum / info.totalFlaggedDocs) : 0,
+        };
+      })
+      .sort((a, b) =>
+        b.distinctDays !== a.distinctDays
+          ? b.distinctDays - a.distinctDays
+          : b.totalFlaggedDocs - a.totalFlaggedDocs
+      )
+      .slice(0, topLimit);
+
+  const highVolumeTallyWatchlist = {
+    consignees: buildWatchlist(tallyConsigneeDays),
+    declarants: buildWatchlist(tallyDeclarantDays),
+  };
+
   // Commodity distribution
   const commodityMap = new Map<string, { count: number; confSum: number }>();
   filteredRecords.forEach((r) => {
@@ -669,6 +755,7 @@ export function computeStatisticsSummary(params: {
     metrics,
     topConsignees,
     topDeclarants,
+    highVolumeTallyWatchlist,
     commodityBreakdown,
     fidelityBreakdown,
   };

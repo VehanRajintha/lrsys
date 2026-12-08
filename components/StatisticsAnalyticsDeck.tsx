@@ -40,7 +40,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { CusDecRecord, Stats } from '@/lib/types';
-import { getWeekBucketInfo } from '@/lib/statisticsAnalytics';
+import { getWeekBucketInfo, TallyWatchlistRow } from '@/lib/statisticsAnalytics';
 import { cn } from '@/lib/utils';
 import { CalendarPicker } from '@/components/ui/calendar-picker';
 import { DonutRingGauge } from '@/components/DonutRingGauge';
@@ -935,6 +935,65 @@ export function StatisticsAnalyticsDeck({
 
     return { topConsignees, topDeclarants };
   }, [filteredRecords, metrics.total]);
+
+  // High-Volume Tally Watchlist (>7 distinct flagged days; multiple entries on the same day count as 1 day)
+  const highVolumeTallyWatchlist = useMemo(() => {
+    const consigneeMap = new Map<string, { days: Set<string>; totalFlaggedDocs: number; confSum: number }>();
+    const declarantMap = new Map<string, { days: Set<string>; totalFlaggedDocs: number; confSum: number }>();
+
+    filteredRecords.forEach((r) => {
+      if (!r.tallyFlag?.isFlagged) return;
+      const d = parseRecordDate(r, dateBasis);
+      if (!d || d === 'Unassigned' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+      const conf = Number(r.confidence || 0);
+
+      const cName = (r.tallyFlag.matchedConsigneeOrg || r.consigneeName || '').trim();
+      if (cName && cName.toUpperCase() !== 'UNKNOWN') {
+        const entry = consigneeMap.get(cName) || { days: new Set<string>(), totalFlaggedDocs: 0, confSum: 0 };
+        entry.days.add(d);
+        entry.totalFlaggedDocs++;
+        entry.confSum += conf;
+        consigneeMap.set(cName, entry);
+      }
+
+      if (r.tallyFlag.matchType === 'CONSIGNEE_AND_DECLARANT') {
+        const dName = (r.tallyFlag.matchedDeclarantOrg || r.declarantName || '').trim();
+        if (dName && dName.toUpperCase() !== 'NOT SPECIFIED' && dName.toUpperCase() !== 'UNKNOWN') {
+          const entry = declarantMap.get(dName) || { days: new Set<string>(), totalFlaggedDocs: 0, confSum: 0 };
+          entry.days.add(d);
+          entry.totalFlaggedDocs++;
+          entry.confSum += conf;
+          declarantMap.set(dName, entry);
+        }
+      }
+    });
+
+    const toRows = (map: Map<string, { days: Set<string>; totalFlaggedDocs: number; confSum: number }>): TallyWatchlistRow[] =>
+      Array.from(map.entries())
+        .filter(([, info]) => info.days.size > 7)
+        .map(([name, info]) => {
+          const sortedDays = Array.from(info.days).sort();
+          return {
+            name,
+            distinctDays: info.days.size,
+            totalFlaggedDocs: info.totalFlaggedDocs,
+            firstDate: sortedDays[0] || '',
+            lastDate: sortedDays[sortedDays.length - 1] || '',
+            avgConfidence: info.totalFlaggedDocs > 0 ? Math.round(info.confSum / info.totalFlaggedDocs) : 0,
+          };
+        })
+        .sort((a, b) =>
+          b.distinctDays !== a.distinctDays
+            ? b.distinctDays - a.distinctDays
+            : b.totalFlaggedDocs - a.totalFlaggedDocs
+        )
+        .slice(0, 10);
+
+    return {
+      consignees: toRows(consigneeMap),
+      declarants: toRows(declarantMap),
+    };
+  }, [filteredRecords, dateBasis]);
 
   // Cargo Category Distribution / Fidelity Tiers Donut Pie Segments
   const pieSegments = useMemo(() => {
@@ -3488,6 +3547,117 @@ export function StatisticsAnalyticsDeck({
           </div>
         </Card>
       </div>
+
+      {/* ========================================================
+           HIGH-VOLUME TALLY WATCHLIST (>7 DISTINCT FLAGGED DAYS)
+           ======================================================== */}
+      <Card className="rounded-3xl border border-rose-200/80 dark:border-rose-500/25 bg-white dark:bg-gradient-to-b dark:from-[#0d1527] dark:to-[#080d19] shadow-sm p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-rose-500/10 border border-rose-500/25 flex items-center justify-center text-rose-500">
+              <Flag className="w-4 h-4 fill-current" />
+            </div>
+            <div>
+              <h3 className="font-extrabold text-sm text-slate-900 dark:text-white">
+                High-Volume Tally Watchlist (&gt;7 Distinct Flagged Days)
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Consignees &amp; Declarants continuously flagged across more than 7 separate days (same-day repeats count as 1 day)
+              </p>
+            </div>
+          </div>
+
+          <Badge variant="outline" className="text-xs font-mono border-rose-500/35 text-rose-600 dark:text-rose-400 bg-rose-500/10 self-start sm:self-auto">
+            {highVolumeTallyWatchlist.consignees.length + highVolumeTallyWatchlist.declarants.length} Entities (&gt;7 Days)
+          </Badge>
+        </div>
+
+        <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* High-Volume Tally Consignees (>7 Days) */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-rose-500" />
+                Tally Flagged Consignees (&gt;7 Days)
+              </span>
+              <span className="font-mono text-[11px] text-rose-600 dark:text-rose-400">
+                {highVolumeTallyWatchlist.consignees.length} flagged
+              </span>
+            </div>
+
+            {highVolumeTallyWatchlist.consignees.length === 0 ? (
+              <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-800 text-center text-xs text-slate-400">
+                No Consignees continuously flagged across more than 7 distinct days in this range.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {(() => {
+                  const maxDays = Math.max(...highVolumeTallyWatchlist.consignees.map((x) => x.distinctDays), 8);
+                  return highVolumeTallyWatchlist.consignees.map((item, idx) => (
+                    <div key={item.name} className="space-y-1.5 p-3 rounded-2xl bg-rose-50/40 dark:bg-rose-950/15 border border-rose-200/60 dark:border-rose-500/20">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {idx + 1}. {item.name}
+                        </span>
+                        <span className="font-mono font-bold text-rose-600 dark:text-rose-400 shrink-0">
+                          {item.distinctDays} days ({item.totalFlaggedDocs} docs)
+                        </span>
+                      </div>
+                      <Progress value={(item.distinctDays / maxDays) * 100} className="h-1.5 bg-rose-100 dark:bg-rose-950" />
+                      <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                        <span>{formatDayLabel(item.firstDate)} → {formatDayLabel(item.lastDate)}</span>
+                        <span>Mean Conf: {item.avgConfidence}%</span>
+                      </div>
+                    </div>
+                  ));
+                })()}
+              </div>
+            )}
+          </div>
+
+          {/* High-Volume Tally Declarants (>7 Days) */}
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200">
+              <span className="flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-fuchsia-500" />
+                Tally Flagged Declarants (&gt;7 Days)
+              </span>
+              <span className="font-mono text-[11px] text-fuchsia-600 dark:text-fuchsia-400">
+                {highVolumeTallyWatchlist.declarants.length} flagged
+              </span>
+            </div>
+
+            {highVolumeTallyWatchlist.declarants.length === 0 ? (
+              <div className="p-5 rounded-2xl bg-slate-50 dark:bg-slate-900/50 border border-slate-200/70 dark:border-slate-800 text-center text-xs text-slate-400">
+                No Declarants continuously flagged across more than 7 distinct days in this range.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {(() => {
+                  const maxDays = Math.max(...highVolumeTallyWatchlist.declarants.map((x) => x.distinctDays), 8);
+                  return highVolumeTallyWatchlist.declarants.map((item, idx) => (
+                    <div key={item.name} className="space-y-1.5 p-3 rounded-2xl bg-fuchsia-50/40 dark:bg-fuchsia-950/15 border border-fuchsia-200/60 dark:border-fuchsia-500/20">
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-slate-900 dark:text-slate-100 truncate">
+                          {idx + 1}. {item.name}
+                        </span>
+                        <span className="font-mono font-bold text-fuchsia-600 dark:text-fuchsia-400 shrink-0">
+                          {item.distinctDays} days ({item.totalFlaggedDocs} docs)
+                        </span>
+                      </div>
+                      <Progress value={(item.distinctDays / maxDays) * 100} className="h-1.5 bg-fuchsia-100 dark:bg-fuchsia-950" />
+                      <div className="flex items-center justify-between text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                        <span>{formatDayLabel(item.firstDate)} → {formatDayLabel(item.lastDate)}</span>
+                        <span>Mean Conf: {item.avgConfidence}%</span>
+                      </div>
+                    </div>
+                  ));
+                })()}
+              </div>
+            )}
+          </div>
+        </div>
+      </Card>
 
       {/* ========================================================
            DETAILED DAILY LEDGER TABLE
