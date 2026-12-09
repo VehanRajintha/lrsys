@@ -26,7 +26,7 @@ const DEFAULT_SETTINGS: Settings = {
   useCustomApiKey: false,
   geminiModel: 'gemini-3.8-flash',
   autoVerifyThreshold: 90,
-  workerConcurrency: 8,
+  workerConcurrency: 10,
   consignorConsigneeMode: 'both',
   preserveLeadingZeros: true
 };
@@ -305,32 +305,32 @@ function getCleanOriginalName(filename?: string): string {
 export function isDuplicateDeclaration(a: Partial<CusDecRecord>, b: Partial<CusDecRecord>): boolean {
   if (a.id && b.id && a.id === b.id) return false;
 
-  const aStamp = a.greenStampNumber && a.greenStampNumber !== '000000' && a.greenStampNumber.length >= 4 
-    ? a.greenStampNumber.trim() 
+  const aStamp = a.greenStampNumber && a.greenStampNumber !== '000000' && a.greenStampNumber.length >= 4
+    ? a.greenStampNumber.trim()
     : null;
-  const bStamp = b.greenStampNumber && b.greenStampNumber !== '000000' && b.greenStampNumber.length >= 4 
-    ? b.greenStampNumber.trim() 
-    : null;
-
-  const aRef = a.customsRefNumber && a.customsRefNumber !== 'UNKNOWN' && a.customsRefNumber.length >= 4 
-    ? a.customsRefNumber.replace(/\s+/g, '').toUpperCase() 
-    : null;
-  const bRef = b.customsRefNumber && b.customsRefNumber !== 'UNKNOWN' && b.customsRefNumber.length >= 4 
-    ? b.customsRefNumber.replace(/\s+/g, '').toUpperCase() 
+  const bStamp = b.greenStampNumber && b.greenStampNumber !== '000000' && b.greenStampNumber.length >= 4
+    ? b.greenStampNumber.trim()
     : null;
 
-  const aConsignee = a.consigneeName && a.consigneeName !== 'UNKNOWN' && a.consigneeName.length >= 3 
-    ? a.consigneeName.trim().toUpperCase() 
+  const aRef = a.customsRefNumber && a.customsRefNumber !== 'UNKNOWN' && a.customsRefNumber.length >= 4
+    ? a.customsRefNumber.replace(/\s+/g, '').toUpperCase()
     : null;
-  const bConsignee = b.consigneeName && b.consigneeName !== 'UNKNOWN' && b.consigneeName.length >= 3 
-    ? b.consigneeName.trim().toUpperCase() 
+  const bRef = b.customsRefNumber && b.customsRefNumber !== 'UNKNOWN' && b.customsRefNumber.length >= 4
+    ? b.customsRefNumber.replace(/\s+/g, '').toUpperCase()
     : null;
 
-  const aDeclarant = a.declarantName && a.declarantName !== 'NOT SPECIFIED' && a.declarantName.length >= 3 
-    ? a.declarantName.trim().toUpperCase() 
+  const aConsignee = a.consigneeName && a.consigneeName !== 'UNKNOWN' && a.consigneeName.length >= 3
+    ? a.consigneeName.trim().toUpperCase()
     : null;
-  const bDeclarant = b.declarantName && b.declarantName !== 'NOT SPECIFIED' && b.declarantName.length >= 3 
-    ? b.declarantName.trim().toUpperCase() 
+  const bConsignee = b.consigneeName && b.consigneeName !== 'UNKNOWN' && b.consigneeName.length >= 3
+    ? b.consigneeName.trim().toUpperCase()
+    : null;
+
+  const aDeclarant = a.declarantName && a.declarantName !== 'NOT SPECIFIED' && a.declarantName.length >= 3
+    ? a.declarantName.trim().toUpperCase()
+    : null;
+  const bDeclarant = b.declarantName && b.declarantName !== 'NOT SPECIFIED' && b.declarantName.length >= 3
+    ? b.declarantName.trim().toUpperCase()
     : null;
 
   const aDate = a.customsDate && a.customsDate.trim().length >= 6 ? a.customsDate.trim() : null;
