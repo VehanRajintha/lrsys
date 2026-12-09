@@ -41,6 +41,17 @@ export async function extractDocumentData(
   const base64Image = preprocessed.buffer.toString('base64');
   const mimeType = preprocessed.mimeType;
 
+  const groqKey = (process.env.GROQ_API_KEY || '').trim();
+  if (groqKey.length > 10) {
+    try {
+      console.log(`[AI Extraction] Calling Groq Vision (meta-llama/llama-4-scout-17b-16e-instruct) on ${filename} [Primary]...`);
+      const groqResult = await executeGroqVisionRequest(base64Image, mimeType, groqKey);
+      return processAndValidateResult(groqResult, filename, imagePath, settings);
+    } catch (groqErr: any) {
+      console.warn(`[Groq Primary Fallback] ${filename}: ${groqErr.message}. Falling back...`);
+    }
+  }
+
   const mistralKey = (process.env.MISTRAL_API_KEY || '').trim();
   if (mistralKey.length > 10) {
     try {
@@ -206,6 +217,57 @@ async function callGeminiWithRetry(
   }
 
   throw lastError || new Error('Extraction failed after maximum retry attempts');
+}
+
+async function executeGroqVisionRequest(
+  base64Data: string,
+  mimeType: string,
+  apiKey: string
+): Promise<any> {
+  const prompt = `You are an expert Sri Lanka Customs CusDec-53 document optical extraction engine.
+Extract the following fields from this Customs Goods Declaration image and return ONLY a valid JSON object:
+{
+  "greenStampNumber": "6-digit green stamp / serial number (preserve leading zeros, e.g. 000418)",
+  "customsRefNumber": "Customs reference number (e.g. I 182512 or SECMB W247)",
+  "consigneeName": "Box 8 Consignee name",
+  "declarantName": "Box 14 Declarant / Clearing Agent name",
+  "blNumber": "Bill of Lading / AWB number if visible, else empty string",
+  "grossWeight": "Gross weight if visible, else empty string",
+  "confidence": 95,
+  "issues": []
+}`;
+
+  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+      response_format: { type: 'json_object' },
+      temperature: 0.1,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Data}` } }
+          ]
+        }
+      ]
+    })
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(`Groq API HTTP ${response.status}: ${errText.slice(0, 300)}`);
+  }
+
+  const data = await response.json();
+  const rawText = data?.choices?.[0]?.message?.content;
+  if (!rawText) throw new Error('No content returned by Groq API');
+  return JSON.parse(rawText);
 }
 
 async function executeMistralVisionRequest(
