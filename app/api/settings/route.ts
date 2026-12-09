@@ -20,13 +20,19 @@ export async function GET() {
   await db.initSupabaseSync();
   const settings = db.getSettings();
 
+  const rawGroqKeys = (process.env.GROQ_API_KEYS || process.env.GROQ_API_KEY || '')
+    .split(',')
+    .map(k => k.trim())
+    .filter(k => k.length > 10);
+
   // Mask all API keys so raw credentials are never leaked in network traffic
   const safeSettings = {
     ...settings,
     geminiApiKey: maskApiKey(settings.geminiApiKey),
     geminiBackupApiKey: maskApiKey(settings.geminiBackupApiKey),
     geminiApiKey3: maskApiKey(settings.geminiApiKey3),
-    customApiKey: maskApiKey(settings.customApiKey)
+    customApiKey: maskApiKey(settings.customApiKey),
+    groqKeysMasked: rawGroqKeys.map(maskApiKey)
   };
 
   return NextResponse.json(safeSettings);

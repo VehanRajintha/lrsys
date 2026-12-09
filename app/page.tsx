@@ -5971,12 +5971,28 @@ export default function LrsysPortal() {
                       </p>
                     </div>
                   ) : (
-                    <div className="p-2.5 rounded-xl bg-muted/20 border border-border/30 text-[11px] text-muted-foreground flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                        <span>Pre-configured System Keys active & ready (Multi-Stream Failover)</span>
+                    <div className="space-y-2">
+                      <div className="p-2.5 rounded-xl bg-muted/20 border border-border/30 text-[11px] text-muted-foreground flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                          <span>Pre-configured System Keys active & ready (Multi-Stream Failover)</span>
+                        </div>
+                        <span className="text-[10px] font-mono text-muted-foreground/70">Protected</span>
                       </div>
-                      <span className="text-[10px] font-mono text-muted-foreground/70">Protected</span>
+                      {Array.isArray((settings as any).groqKeysMasked) && (settings as any).groqKeysMasked.length > 0 && (
+                        <div className="p-2.5 rounded-xl bg-emerald-500/5 border border-emerald-500/20 space-y-1.5">
+                          <div className="text-[10px] font-semibold uppercase tracking-wider text-emerald-400">
+                            Active Groq Keys ({(settings as any).groqKeysMasked.length})
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {(settings as any).groqKeysMasked.map((masked: string, idx: number) => (
+                              <span key={idx} className="px-2 py-0.5 rounded-md bg-background/80 border border-border/50 text-[10px] font-mono text-foreground/90">
+                                #{idx + 1} {masked}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
