@@ -225,11 +225,23 @@ export async function initSupabaseSync(force = false): Promise<void> {
   return syncPromise;
 }
 
+let lastFreshSyncAt = 0;
+const FRESH_SYNC_TTL_MS = 10_000;
+
 export async function getFreshRecords(): Promise<CusDecRecord[]> {
   if (isLocalStorageOnly()) {
     recordsCache = readJsonFile<CusDecRecord[]>(RECORDS_FILE, []);
   } else {
-    await initSupabaseSync(true);
+    const now = Date.now();
+    if (recordsCache.length === 0 || now - lastFreshSyncAt > FRESH_SYNC_TTL_MS) {
+      if (recordsCache.length === 0) {
+        await initSupabaseSync(true);
+        lastFreshSyncAt = Date.now();
+      } else {
+        lastFreshSyncAt = now;
+        void initSupabaseSync(true).catch(console.error);
+      }
+    }
   }
   syncLedgerDuplicateFlags();
   return attachTallyFlags(recordsCache);
@@ -581,8 +593,8 @@ export async function deleteRecords(ids: string[]): Promise<number> {
   return deletedCount;
 }
 
-export async function getStatisticsRecords(): Promise<CusDecRecord[]> {
-  const active = await getFreshRecords();
+export async function getStatisticsRecords(activeRecords?: CusDecRecord[]): Promise<CusDecRecord[]> {
+  const active = activeRecords ?? (await getFreshRecords());
   if (statsHistoryCache.length === 0) {
     statsHistoryCache = readJsonFile<CusDecRecord[]>(STATS_HISTORY_FILE, []);
   }
