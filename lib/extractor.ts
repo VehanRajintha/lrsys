@@ -41,6 +41,17 @@ export async function extractDocumentData(
   const base64Image = preprocessed.buffer.toString('base64');
   const mimeType = preprocessed.mimeType;
 
+  const mistralKey = (process.env.MISTRAL_API_KEY || '').trim();
+  if (mistralKey.length > 10) {
+    try {
+      console.log(`[AI Extraction] Calling Mistral Vision (pixtral-12b-2409) on ${filename} [Primary]...`);
+      const mistralResult = await executeMistralVisionRequest(base64Image, mimeType, mistralKey);
+      return processAndValidateResult(mistralResult, filename, imagePath, settings);
+    } catch (mistralErr: any) {
+      console.warn(`[Mistral Primary Fallback] ${filename}: ${mistralErr.message}. Falling back to Gemini...`);
+    }
+  }
+
   let apiKeys: string[] = [];
   if (settings.useCustomApiKey && settings.customApiKey && settings.customApiKey.trim().length > 10) {
     console.log(`[AI Extraction] User custom API key override active. Using custom key...`);
@@ -195,6 +206,57 @@ async function callGeminiWithRetry(
   }
 
   throw lastError || new Error('Extraction failed after maximum retry attempts');
+}
+
+async function executeMistralVisionRequest(
+  base64Data: string,
+  mimeType: string,
+  apiKey: string
+): Promise<any> {
+  const prompt = `You are an expert Sri Lanka Customs CusDec-53 document optical extraction engine.
+Extract the following fields from this Customs Goods Declaration image and return ONLY a valid JSON object:
+{
+  "greenStampNumber": "6-digit green stamp / serial number (preserve leading zeros, e.g. 000418)",
+  "customsRefNumber": "Customs reference number (e.g. I 182512 or SECMB W247)",
+  "consigneeName": "Box 8 Consignee name",
+  "declarantName": "Box 14 Declarant / Clearing Agent name",
+  "blNumber": "Bill of Lading / AWB number if visible, else empty string",
+  "grossWeight": "Gross weight if visible, else empty string",
+  "confidence": 95,
+  "issues": []
+}`;
+
+  const response = await fetch('https://api.mistral.ai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model: 'pixtral-12b-2409',
+      response_format: { type: 'json_object' },
+      temperature: 0.1,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: `data:${mimeType};base64,${base64Data}` }
+          ]
+        }
+      ]
+    })
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(`Mistral API HTTP ${response.status}: ${errText.slice(0, 300)}`);
+  }
+
+  const data = await response.json();
+  const rawText = data?.choices?.[0]?.message?.content;
+  if (!rawText) throw new Error('No content returned by Mistral API');
+  return JSON.parse(rawText);
 }
 
 /**
