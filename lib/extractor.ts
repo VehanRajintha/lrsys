@@ -44,7 +44,7 @@ export async function extractDocumentData(
   const groqKey = (process.env.GROQ_API_KEY || '').trim();
   if (groqKey.length > 10) {
     try {
-      console.log(`[AI Extraction] Calling Groq Vision (meta-llama/llama-4-scout-17b-16e-instruct) on ${filename} [Primary]...`);
+      console.log(`[AI Extraction] Calling Groq Vision (qwen/qwen3.8-27b) on ${filename} [Primary]...`);
       const groqResult = await executeGroqVisionRequest(base64Image, mimeType, groqKey);
       return processAndValidateResult(groqResult, filename, imagePath, settings);
     } catch (groqErr: any) {
@@ -244,7 +244,7 @@ Extract the following fields from this Customs Goods Declaration image and retur
       'Authorization': `Bearer ${apiKey}`
     },
     body: JSON.stringify({
-      model: 'meta-llama/llama-4-scout-17b-16e-instruct',
+      model: 'qwen/qwen3.8-27b',
       response_format: { type: 'json_object' },
       temperature: 0.1,
       messages: [
