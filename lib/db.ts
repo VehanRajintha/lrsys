@@ -26,7 +26,7 @@ const DEFAULT_SETTINGS: Settings = {
   useCustomApiKey: false,
   geminiModel: 'gemini-2.5-flash-lite',
   autoVerifyThreshold: 90,
-  workerConcurrency: 6,
+  workerConcurrency: 8,
   consignorConsigneeMode: 'both',
   preserveLeadingZeros: true
 };

@@ -629,7 +629,7 @@ export default function LrsysPortal() {
     useCustomApiKey: false,
     geminiModel: 'gemini-2.5-flash-lite',
     autoVerifyThreshold: 90,
-    workerConcurrency: 3,
+    workerConcurrency: 8,
     consignorConsigneeMode: 'both',
     preserveLeadingZeros: true
   });
