@@ -627,7 +627,7 @@ export default function LrsysPortal() {
     geminiApiKey3: '',
     customApiKey: '',
     useCustomApiKey: false,
-    geminiModel: 'gemini-3.5-flash-lite',
+    geminiModel: 'gemini-2.5-flash-lite',
     autoVerifyThreshold: 90,
     workerConcurrency: 3,
     consignorConsigneeMode: 'both',
@@ -5988,12 +5988,12 @@ export default function LrsysPortal() {
                   </Label>
                   <Input
                     id="model"
-                    value={settings.geminiModel || 'gemini-3.5-flash-lite'}
+                    value={settings.geminiModel || 'gemini-2.5-flash-lite'}
                     onChange={e => setSettings({ ...settings, geminiModel: e.target.value })}
                     className="text-xs font-mono rounded-xl bg-background border-border/60"
                   />
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    {['gemini-3.5-flash-lite', 'gemini-3.5-flash', 'gemini-3.6-flash'].map(m => (
+                    {['gemini-2.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.0-flash-lite', 'gemini-2.0-flash'].map(m => (
                       <button
                         key={m}
                         type="button"
