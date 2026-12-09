@@ -3149,12 +3149,22 @@ export default function LrsysPortal() {
                       </div>
                     )}
 
-                    {processingTelemetry.etaSeconds > 0 && (
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-zinc-800/80 border border-slate-200 dark:border-white/5 text-slate-700 dark:text-zinc-300 text-xs font-mono">
-                        <Clock className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
-                        <span>ETA: {Math.floor(processingTelemetry.etaSeconds / 60)}m {processingTelemetry.etaSeconds % 60}s</span>
+                    {processingTelemetry.elapsedSeconds > 0 && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200/80 dark:border-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-mono">
+                        <Clock className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400" />
+                        <span>Elapsed: {Math.floor(processingTelemetry.elapsedSeconds / 60)}m {processingTelemetry.elapsedSeconds % 60}s</span>
                       </div>
                     )}
+
+                    {(processingTelemetry.etaSeconds > 0 || (queueStatus as any).groqCooldownSeconds > 0) && (() => {
+                      const totalEta = processingTelemetry.etaSeconds + ((queueStatus as any).groqCooldownSeconds || 0);
+                      return (
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 dark:bg-zinc-800/80 border border-slate-200 dark:border-white/5 text-slate-700 dark:text-zinc-300 text-xs font-mono">
+                          <Clock className="w-3.5 h-3.5 text-slate-500 dark:text-zinc-400" />
+                          <span>ETA: {Math.floor(totalEta / 60)}m {totalEta % 60}s</span>
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   {/* Tactile Pill Action Buttons */}
