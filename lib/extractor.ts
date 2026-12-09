@@ -280,7 +280,8 @@ Extract the following fields from this Customs Goods Declaration image and retur
   "issues": []
 }`;
 
-  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+  const groqBaseUrl = (process.env.GROQ_API_BASE_URL || 'https://api.groq.com').replace(/\/+$/, '');
+  const response = await fetch(`${groqBaseUrl}/openai/v1/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
