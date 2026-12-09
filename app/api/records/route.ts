@@ -10,10 +10,8 @@ export async function GET(request: NextRequest) {
   const status = searchParams.get('status');
   const search = searchParams.get('search');
 
-  const [freshRecords, statisticsRecords] = await Promise.all([
-    db.getFreshRecords(),
-    db.getStatisticsRecords(),
-  ]);
+  const freshRecords = await db.getFreshRecords();
+  const statisticsRecords = await db.getStatisticsRecords(freshRecords);
   let records = freshRecords;
 
   if (status && status !== 'ALL') {
