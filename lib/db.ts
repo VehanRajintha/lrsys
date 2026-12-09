@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS: Settings = {
   geminiApiKey3: process.env.GEMINI_API_KEY_3 || '',
   customApiKey: '',
   useCustomApiKey: false,
-  geminiModel: 'gemini-3.5-flash-lite',
+  geminiModel: 'gemini-2.5-flash-lite',
   autoVerifyThreshold: 90,
   workerConcurrency: 6,
   consignorConsigneeMode: 'both',
