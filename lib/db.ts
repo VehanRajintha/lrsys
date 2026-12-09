@@ -247,7 +247,6 @@ export async function getFreshRecords(): Promise<CusDecRecord[]> {
       }
     }
   }
-  syncLedgerDuplicateFlags();
   return attachTallyFlags(recordsCache);
 }
 
