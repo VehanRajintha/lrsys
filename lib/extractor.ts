@@ -173,12 +173,14 @@ async function callGeminiWithRetry(
           continue;
         }
 
-        const backoffMs = Math.min(5000, 800 * Math.pow(1.3, attempt) + Math.floor(Math.random() * 400));
+        if (attempt >= 2) {
+          modelIndex++;
+          await new Promise(res => setTimeout(res, 400));
+          continue;
+        }
+        const backoffMs = Math.min(3000, 600 * Math.pow(1.3, attempt) + Math.floor(Math.random() * 300));
         console.warn(`[Retry Backoff] Waiting ${(backoffMs / 1000).toFixed(1)}s (Attempt ${attempt}/${maxAttempts})...`);
         await new Promise(res => setTimeout(res, backoffMs));
-        if (attempt >= 4 && modelIndex === 0) {
-          modelIndex++;
-        }
         continue;
       }
 
