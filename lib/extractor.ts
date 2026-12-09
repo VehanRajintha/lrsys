@@ -41,15 +41,17 @@ export async function extractDocumentData(
   const base64Image = preprocessed.buffer.toString('base64');
   const mimeType = preprocessed.mimeType;
 
-  const groqKey = (process.env.GROQ_API_KEY || '').trim();
-  if (groqKey.length > 10) {
-    try {
-      console.log(`[AI Extraction] Calling Groq Vision (qwen/qwen3.8-27b) on ${filename} [Primary]...`);
-      const groqResult = await executeGroqVisionRequest(base64Image, mimeType, groqKey);
-      return processAndValidateResult(groqResult, filename, imagePath, settings);
-    } catch (groqErr: any) {
-      console.warn(`[Groq Primary Fallback] ${filename}: ${groqErr.message}. Falling back...`);
-    }
+  const groqKeys = (process.env.GROQ_API_KEYS || process.env.GROQ_API_KEY || '')
+    .split(',')
+    .map(k => k.trim())
+    .filter(k => k.length > 10);
+
+  if (groqKeys.length > 0) {
+    const startIdx = workerStreamId && workerStreamId > 0
+      ? (workerStreamId - 1) % groqKeys.length
+      : (activeApiKeyIndex++) % groqKeys.length;
+    const groqResult = await callGroqWithRotationAndWait(base64Image, mimeType, groqKeys, filename, startIdx);
+    return processAndValidateResult(groqResult, filename, imagePath, settings);
   }
 
   const mistralKey = (process.env.MISTRAL_API_KEY || '').trim();
@@ -217,6 +219,39 @@ async function callGeminiWithRetry(
   }
 
   throw lastError || new Error('Extraction failed after maximum retry attempts');
+}
+
+async function callGroqWithRotationAndWait(
+  base64Data: string,
+  mimeType: string,
+  groqKeys: string[],
+  filename: string,
+  startIdx: number
+): Promise<any> {
+  const maxCycles = 3;
+  for (let cycle = 1; cycle <= maxCycles; cycle++) {
+    for (let offset = 0; offset < groqKeys.length; offset++) {
+      const keyIdx = (startIdx + offset) % groqKeys.length;
+      const key = groqKeys[keyIdx];
+      try {
+        console.log(`[AI Extraction] Calling Groq Vision (qwen/qwen3.8-27b) on ${filename} [Groq Key ${keyIdx + 1}/${groqKeys.length}]...`);
+        return await executeGroqVisionRequest(base64Data, mimeType, key);
+      } catch (err: any) {
+        const msg = err?.message || '';
+        const isRateLimit = msg.includes('429') || msg.includes('503') || msg.toLowerCase().includes('rate limit');
+        if (isRateLimit) {
+          console.warn(`[Groq Key ${keyIdx + 1}/${groqKeys.length} Rate Limited] Rotating to next Groq key...`);
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (cycle < maxCycles) {
+      console.warn(`[Groq All ${groqKeys.length} Keys Rate Limited] Waiting 60s before retrying Groq (Cycle ${cycle}/${maxCycles})...`);
+      await new Promise(res => setTimeout(res, 60_000));
+    }
+  }
+  throw new Error(`All ${groqKeys.length} Groq API keys rate-limited after ${maxCycles} cycles`);
 }
 
 async function executeGroqVisionRequest(
