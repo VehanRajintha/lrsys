@@ -3134,6 +3134,13 @@ export default function LrsysPortal() {
                       <span>{workerStreams.length || settings.workerConcurrency || 6} Parallel Streams</span>
                     </div>
 
+                    {(queueStatus as any).groqCooldownSeconds > 0 && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 dark:bg-amber-500/15 border border-amber-200/80 dark:border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-mono font-medium animate-pulse">
+                        <Clock className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
+                        <span>Cooldown: {(queueStatus as any).groqCooldownSeconds}s</span>
+                      </div>
+                    )}
+
                     {/* Speed & ETA Badges */}
                     {processingTelemetry.docsPerMinute > 0 && (
                       <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-50 dark:bg-amber-500/10 border border-amber-200/80 dark:border-amber-500/20 text-amber-700 dark:text-amber-300 text-xs font-mono">

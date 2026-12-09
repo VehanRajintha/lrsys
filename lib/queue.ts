@@ -160,7 +160,7 @@ export class ProcessingQueue extends EventEmitter {
     this.emitStatus();
   }
 
-  getStatus(): QueueStatus {
+  getStatus(): QueueStatus & { groqCooldownSeconds?: number } {
     const totalDone = this.stats.completed + this.stats.failed;
     const progress = this.stats.total > 0 ? Math.round((totalDone / this.stats.total) * 100) : 0;
     return {
@@ -171,7 +171,8 @@ export class ProcessingQueue extends EventEmitter {
       completedCount: this.stats.completed,
       failedCount: this.stats.failed,
       totalCount: this.stats.total,
-      progressPercent: progress
+      progressPercent: progress,
+      groqCooldownSeconds: extractor.getGroqCooldownSeconds()
     };
   }
 

@@ -221,6 +221,12 @@ async function callGeminiWithRetry(
   throw lastError || new Error('Extraction failed after maximum retry attempts');
 }
 
+let groqCooldownUntil = 0;
+
+export function getGroqCooldownSeconds(): number {
+  return Math.max(0, Math.ceil((groqCooldownUntil - Date.now()) / 1000));
+}
+
 async function callGroqWithRotationAndWait(
   base64Data: string,
   mimeType: string,
@@ -248,7 +254,9 @@ async function callGroqWithRotationAndWait(
     }
     if (cycle < maxCycles) {
       console.warn(`[Groq All ${groqKeys.length} Keys Rate Limited] Waiting 60s before retrying Groq (Cycle ${cycle}/${maxCycles})...`);
+      groqCooldownUntil = Date.now() + 60_000;
       await new Promise(res => setTimeout(res, 60_000));
+      groqCooldownUntil = 0;
     }
   }
   throw new Error(`All ${groqKeys.length} Groq API keys rate-limited after ${maxCycles} cycles`);
