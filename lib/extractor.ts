@@ -47,9 +47,8 @@ export async function extractDocumentData(
     .filter(k => k.length > 10);
 
   if (groqKeys.length > 0) {
-    const startIdx = workerStreamId && workerStreamId > 0
-      ? (workerStreamId - 1) % groqKeys.length
-      : (activeApiKeyIndex++) % groqKeys.length;
+    // Always round-robin across all available Groq keys (e.g. 10 keys across 3 workers)
+    const startIdx = (activeApiKeyIndex++) % groqKeys.length;
     const groqResult = await callGroqWithRotationAndWait(base64Image, mimeType, groqKeys, filename, startIdx);
     return processAndValidateResult(groqResult, filename, imagePath, settings);
   }
