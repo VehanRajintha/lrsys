@@ -235,7 +235,11 @@ export async function getFreshRecords(): Promise<CusDecRecord[]> {
     const now = Date.now();
     if (recordsCache.length === 0 || now - lastFreshSyncAt > FRESH_SYNC_TTL_MS) {
       if (recordsCache.length === 0) {
-        await initSupabaseSync(true);
+        // Never hang page load if Supabase is slow/unreachable: cap cold-start sync at 3s
+        await Promise.race([
+          initSupabaseSync(true),
+          new Promise<void>((resolve) => setTimeout(resolve, 3000)),
+        ]);
         lastFreshSyncAt = Date.now();
       } else {
         lastFreshSyncAt = now;
