@@ -179,7 +179,7 @@ export default function LrsysPortal() {
   const [theme, setTheme] = useState<'dark' | 'light'>('dark');
 
   // Navigation: Statistics vs Declarations vs Tally vs Officer Profile vs Full Chat
-  const [activeSection, setActiveSection] = useState<'stats' | 'ocr' | 'tally' | 'profile' | 'chat' | 'backup'>('ocr');
+  const [activeSection, setActiveSection] = useState<'stats' | 'ocr' | 'tally' | 'profile' | 'chat'>('ocr');
   const [profileSubTab, setProfileSubTab] = useState<'profile' | 'security'>('profile');
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(true);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -1823,33 +1823,18 @@ export default function LrsysPortal() {
       return;
     }
     try {
-      showToast(`Unpacking ZIP: ${zipFile.name}...`, 'info');
-      const zip = new JSZip();
-      const loadedZip = await zip.loadAsync(zipFile);
-      const validExts = ['.jpg', '.jpeg', '.png', '.webp', '.pdf'];
-
-      const imageFiles: File[] = [];
-      const filenames = Object.keys(loadedZip.files);
-
-      for (const filename of filenames) {
-        const entry = loadedZip.files[filename];
-        if (entry.dir) continue;
-        const ext = filename.slice(filename.lastIndexOf('.')).toLowerCase();
-        if (validExts.includes(ext)) {
-          const blob = await entry.async('blob');
-          const cleanName = filename.split('/').pop() || filename;
-          const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.pdf' ? 'application/pdf' : 'image/jpeg';
-          const file = new File([blob], cleanName, { type: mimeType });
-          imageFiles.push(file);
-        }
+      showToast(`Uploading ZIP: ${zipFile.name}...`, 'info');
+      const formData = new FormData();
+      formData.append('zipfile', zipFile);
+      const res = await fetch('/api/upload-zip', { method: 'POST', body: formData });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'ZIP upload failed');
       }
-
-      if (imageFiles.length === 0) {
-        showToast('No valid images in ZIP', 'warning', 'ZIP must contain JPG, PNG, WEBP, or PDF files');
-        return;
+      if (data.status) {
+        setQueueStatus(data.status);
       }
-
-      await processFilesWithRealtimeProgress(imageFiles);
+      showToast(`Enqueued ${data.count} documents`, 'success', 'Processing all 10 parallel streams on server...');
     } catch (err: any) {
       showToast('ZIP Processing Failed', 'error', err.message);
     }
@@ -2711,27 +2696,6 @@ export default function LrsysPortal() {
                 <SettingsIcon className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 group-hover:rotate-45 transition-transform duration-300" />
               </div>
               {!isSidebarCollapsed && <span className="font-semibold truncate">Settings</span>}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveSection('backup');
-                setIsMobileSidebarOpen(false);
-              }}
-              className={cn(
-                "w-full flex items-center gap-3 px-3 py-2 rounded-xl text-xs transition-all duration-200 hover:translate-x-1 active:scale-[0.98] group cursor-pointer",
-                activeSection === 'backup'
-                  ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100/80 dark:hover:bg-slate-800/60",
-                isSidebarCollapsed && "justify-center px-0 py-2.5"
-              )}
-              title="Export & Restore Full System Backup (JSON)"
-            >
-              <div className="w-7 h-7 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0">
-                <Database className="w-3.5 h-3.5 text-emerald-500" />
-              </div>
-              {!isSidebarCollapsed && <span className="font-semibold truncate">Backup</span>}
             </button>
 
             {systemMetrics && (
@@ -5118,78 +5082,6 @@ export default function LrsysPortal() {
              ======================================================== */}
           {activeSection === 'chat' && currentUser && (
             <FullScreenChatDeck currentUser={currentUser} />
-          )}
-
-          {activeSection === 'backup' && (
-            <div className="max-w-3xl mx-auto p-4 sm:p-6 space-y-6">
-              <div className="rounded-2xl border border-border/60 bg-card/80 p-6 space-y-4">
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">
-                    <Database className="w-5 h-5 text-emerald-500" />
-                  </div>
-                  <div>
-                    <h2 className="text-lg font-bold text-foreground">Full System Backup & Restore</h2>
-                    <p className="text-xs text-muted-foreground">
-                      Export all declarations, historical statistics, and settings as a single JSON file, or restore them on another VPS.
-                    </p>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
-                  <div className="rounded-xl border border-border/50 bg-background/60 p-4 space-y-3">
-                    <div className="text-sm font-semibold text-foreground">Export Backup (JSON)</div>
-                    <p className="text-xs text-muted-foreground">
-                      Downloads all active declarations and archived historical statistics as a portable JSON file.
-                    </p>
-                    <a
-                      href="/api/backup"
-                      download
-                      className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition-colors"
-                    >
-                      <Download className="w-4 h-4" />
-                      Download Full Backup (.json)
-                    </a>
-                  </div>
-
-                  <div className="rounded-xl border border-border/50 bg-background/60 p-4 space-y-3">
-                    <div className="text-sm font-semibold text-foreground">Restore Backup (JSON)</div>
-                    <p className="text-xs text-muted-foreground">
-                      Upload a previously exported `.json` backup file to restore declarations and historical stats.
-                    </p>
-                    <label className="inline-flex items-center justify-center gap-2 w-full px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold transition-colors cursor-pointer">
-                      <Upload className="w-4 h-4" />
-                      <span>Upload & Restore Backup (.json)</span>
-                      <input
-                        type="file"
-                        accept=".json,application/json"
-                        className="hidden"
-                        onChange={async (e) => {
-                          const file = e.target.files?.[0];
-                          if (!file) return;
-                          try {
-                            const text = await file.text();
-                            const parsed = JSON.parse(text);
-                            const res = await fetch('/api/backup', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify(parsed),
-                            });
-                            const data = await res.json();
-                            if (!res.ok) throw new Error(data.error || 'Restore failed');
-                            setToasts(prev => [...prev.slice(-3), { id: Date.now().toString(), type: 'success', message: `Restored ${data.restoredRecords} declarations and ${data.restoredStatisticsRecords} historical stats records.` }]);
-                            fetchRecords();
-                          } catch (err: any) {
-                            setToasts(prev => [...prev.slice(-3), { id: Date.now().toString(), type: 'error', message: err?.message || 'Failed to restore backup' }]);
-                          } finally {
-                            e.target.value = '';
-                          }
-                        }}
-                      />
-                    </label>
-                  </div>
-                </div>
-              </div>
-            </div>
           )}
         </main>
 
