@@ -48,11 +48,11 @@ export async function extractDocumentData(
     return processAndValidateResult(localOcrResult, filename, imagePath, settings);
   }
 
-  const metaKey = (process.env.META_API_KEY || '').trim();
-  if (metaKey.length > 10) {
-    console.log(`[AI Extraction] Calling Meta Llama Vision on ${filename} [Meta Only]...`);
-    const metaResult = await executeMetaLlamaVisionRequest(base64Image, mimeType, metaKey);
-    return processAndValidateResult(metaResult, filename, imagePath, settings);
+  const deepseekKey = (process.env.DEEPSEEK_API_KEY || '').trim();
+  if (deepseekKey.length > 10) {
+    console.log(`[AI Extraction] Calling DeepSeek Vision (deepseek-flash) on ${filename} [DeepSeek Only]...`);
+    const dsResult = await executeDeepSeekVisionRequest(base64Image, mimeType, deepseekKey);
+    return processAndValidateResult(dsResult, filename, imagePath, settings);
   }
 
   let apiKeys: string[] = [];
@@ -209,6 +209,57 @@ async function callGeminiWithRetry(
   }
 
   throw lastError || new Error('Extraction failed after maximum retry attempts');
+}
+
+async function executeDeepSeekVisionRequest(
+  base64Data: string,
+  mimeType: string,
+  apiKey: string
+): Promise<any> {
+  const prompt = `You are an expert Sri Lanka Customs CusDec-53 document optical extraction engine.
+Extract the following fields from this Customs Goods Declaration image and return ONLY a valid JSON object:
+{
+  "greenStampNumber": "6-digit green stamp / serial number (preserve leading zeros, e.g. 000418)",
+  "customsRefNumber": "Customs reference number (e.g. I 182512 or SECMB W247)",
+  "consigneeName": "Box 8 Consignee name",
+  "declarantName": "Box 14 Declarant / Clearing Agent name",
+  "blNumber": "Bill of Lading / AWB number if visible, else empty string",
+  "grossWeight": "Gross weight if visible, else empty string",
+  "confidence": 95,
+  "issues": []
+}`;
+
+  const response = await fetch('https://api.deepseek.com/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+      model: 'deepseek-flash',
+      response_format: { type: 'json_object' },
+      temperature: 0.1,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Data}` } }
+          ]
+        }
+      ]
+    })
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(`DeepSeek API HTTP ${response.status}: ${errText.slice(0, 300)}`);
+  }
+
+  const data = await response.json();
+  const rawText = data?.choices?.[0]?.message?.content;
+  if (!rawText) throw new Error('No content returned by DeepSeek API');
+  return JSON.parse(rawText);
 }
 
 async function executeMetaLlamaVisionRequest(
