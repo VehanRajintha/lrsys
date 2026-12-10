@@ -413,18 +413,23 @@ export async function saveRecord(
   record: CusDecRecord,
   options?: { deferDuplicateSync?: boolean }
 ): Promise<CusDecRecord> {
-  // Only update in-place if an identical record ID already exists in cache
+  // Update in-place if an identical record ID or identical fileHash already exists in cache
   const existingById = record.id ? recordsCache.findIndex(r => r.id === record.id) : -1;
+  const existingByHash = existingById < 0 && record.fileHash
+    ? recordsCache.findIndex(r => r.fileHash === record.fileHash)
+    : -1;
+  const existingIdx = existingById >= 0 ? existingById : existingByHash;
   let saved: CusDecRecord;
 
-  if (existingById >= 0) {
-    const existing = recordsCache[existingById];
+  if (existingIdx >= 0) {
+    const existing = recordsCache[existingIdx];
     saved = {
       ...existing,
       ...record,
+      id: existing.id,
       updatedAt: new Date().toISOString()
     };
-    recordsCache[existingById] = saved;
+    recordsCache[existingIdx] = saved;
   } else {
     // New uploaded document! Check if it is a duplicate of an existing declaration
     const isDup = findDuplicateIndex(record) >= 0;
@@ -638,49 +643,6 @@ export async function clearAllRecords(): Promise<boolean> {
   }
 
   return true;
-}
-
-export async function restoreBackupData(payload: {
-  records?: CusDecRecord[];
-  statisticsRecords?: CusDecRecord[];
-}): Promise<{ restoredRecords: number; restoredStatisticsRecords: number }> {
-  let restoredRecords = 0;
-  let restoredStatisticsRecords = 0;
-
-  if (Array.isArray(payload.records) && payload.records.length > 0) {
-    const byId = new Map<string, CusDecRecord>();
-    for (const r of recordsCache) {
-      if (r?.id) byId.set(r.id, r);
-    }
-    for (const r of payload.records) {
-      if (r?.id && !byId.has(r.id)) {
-        byId.set(r.id, r);
-        restoredRecords++;
-      }
-    }
-    recordsCache = Array.from(byId.values());
-    flushRecordsSync();
-  }
-
-  if (Array.isArray(payload.statisticsRecords) && payload.statisticsRecords.length > 0) {
-    if (statsHistoryCache.length === 0) {
-      statsHistoryCache = readJsonFile<CusDecRecord[]>(STATS_HISTORY_FILE, []);
-    }
-    const statsById = new Map<string, CusDecRecord>();
-    for (const r of statsHistoryCache) {
-      if (r?.id) statsById.set(r.id, r);
-    }
-    for (const r of payload.statisticsRecords) {
-      if (r?.id && !statsById.has(r.id)) {
-        statsById.set(r.id, r);
-        restoredStatisticsRecords++;
-      }
-    }
-    statsHistoryCache = stripTransientFields(Array.from(statsById.values()));
-    writeJsonFile(STATS_HISTORY_FILE, statsHistoryCache);
-  }
-
-  return { restoredRecords, restoredStatisticsRecords };
 }
 
 export async function deduplicateExistingRecords(): Promise<number> {
