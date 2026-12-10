@@ -41,6 +41,9 @@ export async function POST(request: NextRequest) {
 
     const validEntries = zipEntries.filter((entry) => {
       if (entry.isDirectory) return false;
+      if (entry.entryName.includes('__MACOSX/')) return false;
+      const cleanName = path.basename(entry.entryName);
+      if (cleanName.startsWith('._') || cleanName.startsWith('.')) return false;
       const ext = path.extname(entry.entryName).toLowerCase();
       return allowedExtensions.includes(ext);
     });
