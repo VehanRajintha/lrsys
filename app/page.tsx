@@ -1834,6 +1834,12 @@ export default function LrsysPortal() {
       if (data.status) {
         setQueueStatus(data.status);
       }
+      setProcessingTelemetry({
+        startTime: Date.now(),
+        elapsedSeconds: 0,
+        docsPerMinute: 0,
+        etaSeconds: 0
+      });
       showToast(`Enqueued ${data.count} documents`, 'success', 'Processing all 10 parallel streams on server...');
     } catch (err: any) {
       showToast('ZIP Processing Failed', 'error', err.message);
