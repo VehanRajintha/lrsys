@@ -665,6 +665,7 @@ export async function restoreBackupData(payload: {
       }
     }
     recordsCache = Array.from(byId.values());
+    lastFreshSyncAt = Date.now();
     flushRecordsSync();
   }
 
