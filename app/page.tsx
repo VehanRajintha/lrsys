@@ -6098,6 +6098,22 @@ export default function LrsysPortal() {
                   )}
                 </div>
 
+                {/* Local Offline OCR Toggle */}
+                <div className="p-3 rounded-xl bg-muted/20 border border-border/40 flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-medium text-foreground">Local Offline OCR (Tesseract)</div>
+                    <div className="text-[11px] text-muted-foreground">Run 100% locally with zero external API calls or rate limits</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSettings({ ...settings, useLocalOcr: !settings.useLocalOcr })}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ${settings.useLocalOcr ? 'bg-emerald-500' : 'bg-zinc-600'}`}
+                    aria-label="Toggle Local Offline OCR"
+                  >
+                    <span className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition duration-200 ${settings.useLocalOcr ? 'translate-x-5' : 'translate-x-0'}`} />
+                  </button>
+                </div>
+
                 {/* Gemini Vision Model */}
                 <div className="space-y-1.5 pt-2 border-t border-border/50">
                   <Label htmlFor="model" className="text-xs font-medium text-foreground">

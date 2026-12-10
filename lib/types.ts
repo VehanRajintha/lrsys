@@ -88,6 +88,7 @@ export interface Settings {
   geminiApiKey3?: string;
   customApiKey?: string;
   useCustomApiKey?: boolean;
+  useLocalOcr?: boolean;
   geminiModel: string;
   autoVerifyThreshold: number;
   workerConcurrency: number;

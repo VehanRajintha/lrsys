@@ -41,6 +41,13 @@ export async function extractDocumentData(
   const base64Image = preprocessed.buffer.toString('base64');
   const mimeType = preprocessed.mimeType;
 
+  // 1b. Fully Local Offline OCR Mode (Tesseract.js - zero external API calls)
+  if (settings.useLocalOcr) {
+    console.log(`[Local OCR] Running offline Tesseract OCR on ${filename}...`);
+    const localOcrResult = await executeLocalTesseractOcr(preprocessed.buffer, filename);
+    return processAndValidateResult(localOcrResult, filename, imagePath, settings);
+  }
+
   const groqKeys = (process.env.GROQ_API_KEYS || process.env.GROQ_API_KEY || '')
     .split(',')
     .map(k => k.trim())
@@ -219,6 +226,47 @@ async function callGeminiWithRetry(
   }
 
   throw lastError || new Error('Extraction failed after maximum retry attempts');
+}
+
+async function executeLocalTesseractOcr(buffer: Buffer, filename: string): Promise<any> {
+  const { createWorker } = await import('tesseract.js');
+  const worker = await createWorker('eng');
+  try {
+    const { data } = await worker.recognize(buffer);
+    const text = data?.text || '';
+    const conf = Math.round(Number(data?.confidence || 75));
+
+    const stampMatch = text.match(/\b(\d{5,6})\b/);
+    const refMatch = text.match(/\b([IC]\s*\d{5,7}|SECMB\s*[A-Z]?\d{2,5})\b/i);
+    const blMatch = text.match(/\b(?:B\/L|BL|AWB)[:\s#-]*([A-Z0-9-]{6,20})\b/i);
+    const weightMatch = text.match(/\b(\d+(?:\.\d+)?\s*(?:KG|KGS|MT))\b/i);
+
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 3);
+    let consigneeName = '';
+    let declarantName = '';
+    for (let i = 0; i < lines.length; i++) {
+      const upper = lines[i].toUpperCase();
+      if (!consigneeName && (upper.includes('CONSIGNEE') || upper.includes('BOX 8')) && lines[i + 1]) {
+        consigneeName = lines[i + 1];
+      }
+      if (!declarantName && (upper.includes('DECLARANT') || upper.includes('AGENT') || upper.includes('BOX 14')) && lines[i + 1]) {
+        declarantName = lines[i + 1];
+      }
+    }
+
+    return {
+      greenStampNumber: stampMatch ? stampMatch[1].padStart(6, '0') : '000000',
+      customsRefNumber: refMatch ? refMatch[1].replace(/\s+/g, ' ').toUpperCase() : '',
+      consigneeName,
+      declarantName,
+      blNumber: blMatch ? blMatch[1] : '',
+      grossWeight: weightMatch ? weightMatch[1].toUpperCase() : '',
+      confidence: Math.max(50, Math.min(95, conf)),
+      issues: conf < 70 ? ['Low local OCR confidence'] : []
+    };
+  } finally {
+    await worker.terminate();
+  }
 }
 
 let groqCooldownUntil = 0;
