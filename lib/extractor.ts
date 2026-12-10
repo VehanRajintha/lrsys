@@ -3,12 +3,12 @@ import { CusDecRecord, Settings, RecordStatus } from './types';
 import { preprocessDocument, cropBoundingBox } from './imageProcessor';
 import { loadMasterDictionary, snapToMasterRegistry } from './masterDictionary';
 
-// Verified active fast vision models according to Google API
+// Verified active fast vision models on all 3 Gemini API keys
 const RECOMMENDED_MODELS = [
-  'gemini-3.8-flash',
-  'gemini-3.5-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.6-flash'
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+  'gemini-flash-latest',
+  'gemini-3-flash-preview'
 ];
 
 // In-memory active key index tracker
@@ -48,30 +48,6 @@ export async function extractDocumentData(
     return processAndValidateResult(localOcrResult, filename, imagePath, settings);
   }
 
-  const groqKeys = (process.env.GROQ_API_KEYS || process.env.GROQ_API_KEY || '')
-    .split(',')
-    .map(k => k.trim())
-    .filter(k => k.length > 10);
-
-  if (groqKeys.length > 0) {
-    const startIdx = workerStreamId && workerStreamId > 0
-      ? (workerStreamId - 1) % groqKeys.length
-      : (activeApiKeyIndex++) % groqKeys.length;
-    const groqResult = await callGroqWithRotationAndWait(base64Image, mimeType, groqKeys, filename, startIdx);
-    return processAndValidateResult(groqResult, filename, imagePath, settings);
-  }
-
-  const mistralKey = (process.env.MISTRAL_API_KEY || '').trim();
-  if (mistralKey.length > 10) {
-    try {
-      console.log(`[AI Extraction] Calling Mistral Vision (pixtral-12b-2409) on ${filename} [Primary]...`);
-      const mistralResult = await executeMistralVisionRequest(base64Image, mimeType, mistralKey);
-      return processAndValidateResult(mistralResult, filename, imagePath, settings);
-    } catch (mistralErr: any) {
-      console.warn(`[Mistral Primary Fallback] ${filename}: ${mistralErr.message}. Falling back to Gemini...`);
-    }
-  }
-
   let apiKeys: string[] = [];
   if (settings.useCustomApiKey && settings.customApiKey && settings.customApiKey.trim().length > 10) {
     console.log(`[AI Extraction] User custom API key override active. Using custom key...`);
@@ -91,7 +67,7 @@ export async function extractDocumentData(
     preferredKeyIndex = (activeApiKeyIndex++) % (apiKeys.length || 1);
   }
 
-  const selectedModel = settings.geminiModel || 'gemini-3.8-flash';
+  const selectedModel = settings.geminiModel || 'gemini-2.5-flash-lite';
 
   // 2. Call Gemini Vision API with Multi-Key Failover on Daily Quota Exceeded
   if (apiKeys.length > 0) {
