@@ -222,6 +222,7 @@ async function callGeminiWithRetry(
 }
 
 let groqCooldownUntil = 0;
+const groqKeyCooldowns = new Map<number, number>();
 
 export function getGroqCooldownSeconds(): number {
   return Math.max(0, Math.ceil((groqCooldownUntil - Date.now()) / 1000));
@@ -236,8 +237,12 @@ async function callGroqWithRotationAndWait(
 ): Promise<any> {
   const maxCycles = 3;
   for (let cycle = 1; cycle <= maxCycles; cycle++) {
+    const now = Date.now();
     for (let offset = 0; offset < groqKeys.length; offset++) {
       const keyIdx = (startIdx + offset) % groqKeys.length;
+      const cooledUntil = groqKeyCooldowns.get(keyIdx) || 0;
+      if (now < cooledUntil) continue;
+
       const key = groqKeys[keyIdx];
       try {
         console.log(`[AI Extraction] Calling Groq Vision (qwen/qwen3.8-27b) on ${filename} [Groq Key ${keyIdx + 1}/${groqKeys.length}]...`);
@@ -246,16 +251,24 @@ async function callGroqWithRotationAndWait(
         const msg = err?.message || '';
         const isRateLimit = msg.includes('429') || msg.includes('503') || msg.toLowerCase().includes('rate limit');
         if (isRateLimit) {
-          console.warn(`[Groq Key ${keyIdx + 1}/${groqKeys.length} Rate Limited] Rotating to next Groq key...`);
+          groqKeyCooldowns.set(keyIdx, Date.now() + 60_000);
+          console.warn(`[Groq Key ${keyIdx + 1}/${groqKeys.length} Rate Limited] Marked 60s cooldown, rotating...`);
           continue;
         }
         throw err;
       }
     }
     if (cycle < maxCycles) {
-      console.warn(`[Groq All ${groqKeys.length} Keys Rate Limited] Waiting 60s before retrying Groq (Cycle ${cycle}/${maxCycles})...`);
-      groqCooldownUntil = Date.now() + 60_000;
-      await new Promise(res => setTimeout(res, 60_000));
+      const nowWait = Date.now();
+      let minWait = 60_000;
+      for (let i = 0; i < groqKeys.length; i++) {
+        const rem = (groqKeyCooldowns.get(i) || 0) - nowWait;
+        if (rem > 0 && rem < minWait) minWait = rem;
+      }
+      const waitMs = Math.max(1000, Math.min(60_000, minWait));
+      console.warn(`[Groq All ${groqKeys.length} Keys Rate Limited] Waiting ${Math.ceil(waitMs / 1000)}s before retrying Groq (Cycle ${cycle}/${maxCycles})...`);
+      groqCooldownUntil = Date.now() + waitMs;
+      await new Promise(res => setTimeout(res, waitMs));
       groqCooldownUntil = 0;
     }
   }
@@ -280,8 +293,7 @@ Extract the following fields from this Customs Goods Declaration image and retur
   "issues": []
 }`;
 
-  const groqBaseUrl = (process.env.GROQ_API_BASE_URL || 'https://api.groq.com').replace(/\/+$/, '');
-  const response = await fetch(`${groqBaseUrl}/openai/v1/chat/completions`, {
+  const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
