@@ -235,7 +235,7 @@ async function callGroqWithRotationAndWait(
   filename: string,
   startIdx: number
 ): Promise<any> {
-  const maxCycles = 3;
+  const maxCycles = 15;
   for (let cycle = 1; cycle <= maxCycles; cycle++) {
     const now = Date.now();
     for (let offset = 0; offset < groqKeys.length; offset++) {

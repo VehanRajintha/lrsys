@@ -454,6 +454,7 @@ export async function saveRecord(
   if (!options?.deferDuplicateSync) {
     syncLedgerDuplicateFlags();
   }
+  lastFreshSyncAt = Date.now();
   scheduleRecordsSave();
 
   // Fire-and-forget Supabase Sync so worker slots are freed immediately (if not in local-only storage mode)
