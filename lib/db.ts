@@ -24,7 +24,7 @@ const DEFAULT_SETTINGS: Settings = {
   geminiApiKey3: process.env.GEMINI_API_KEY_3 || '',
   customApiKey: '',
   useCustomApiKey: false,
-  useLocalOcr: false,
+  useLocalOcr: true,
   geminiModel: 'gemini-2.5-flash-lite',
   autoVerifyThreshold: 90,
   workerConcurrency: 3,
@@ -57,34 +57,7 @@ function writeJsonFile<T>(filePath: string, data: T): void {
 const HISTORICAL_SEED_FILE = path.join(process.cwd(), 'scripts', 'historical_records_nov16_nov17.json');
 
 function ensureHistoricalRecords(existing: CusDecRecord[]): CusDecRecord[] {
-  if (!fs.existsSync(HISTORICAL_SEED_FILE)) return existing;
-  try {
-    const raw = fs.readFileSync(HISTORICAL_SEED_FILE, 'utf8');
-    const historical: CusDecRecord[] = JSON.parse(raw);
-    if (!Array.isArray(historical) || historical.length === 0) return existing;
-
-    const existingIds = new Set(existing.map((r) => r.id));
-    const existingRefs = new Set(
-      existing.map((r) => `${r.customsRefNumber || ''}_${r.greenStampNumber || ''}_${(r.createdAt || '').slice(0, 10)}`)
-    );
-
-    let added = 0;
-    for (const r of historical) {
-      const refKey = `${r.customsRefNumber || ''}_${r.greenStampNumber || ''}_${(r.createdAt || '').slice(0, 10)}`;
-      if (!existingIds.has(r.id) && !existingRefs.has(refKey)) {
-        existing.push(r);
-        existingIds.add(r.id);
-        added++;
-      }
-    }
-    if (added > 0) {
-      existing.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
-      writeJsonFile(RECORDS_FILE, existing);
-      console.log(`[DB Init]: Successfully merged ${added} historical Nov 16/17 records. Total records: ${existing.length}`);
-    }
-  } catch (err: any) {
-    console.warn('[DB Init Historical Sync Warning]:', err.message);
-  }
+  // Disabled automatic historical seed re-injection so cleared/reset data stays cleared
   return existing;
 }
 
@@ -618,6 +591,27 @@ export async function getStatisticsRecords(activeRecords?: CusDecRecord[]): Prom
     byId.set(r.id, r);
   }
   return attachTallyFlags(Array.from(byId.values()));
+}
+
+export async function resetAllData(): Promise<boolean> {
+  recordsCache = [];
+  statsHistoryCache = [];
+  lastFreshSyncAt = Date.now();
+  flushRecordsSync();
+  writeJsonFile(STATS_HISTORY_FILE, []);
+
+  if (isSupabaseConfigured() && !isLocalStorageOnly()) {
+    const supabase = getSupabase();
+    if (supabase) {
+      try {
+        await supabase.from('cusdec_records').delete().neq('id', '00000000-0000-0000-0000-000000000000');
+      } catch (err: any) {
+        console.error('[Supabase Reset All Error]:', err.message);
+      }
+    }
+  }
+
+  return true;
 }
 
 export async function clearAllRecords(): Promise<boolean> {

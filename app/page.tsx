@@ -3434,7 +3434,7 @@ export default function LrsysPortal() {
                       type="file"
                       ref={uploadInputRef}
                       multiple
-                      accept="image/*,application/pdf"
+                      accept="image/*,.heic,.heif,application/pdf"
                       className="hidden"
                       onChange={e => handleFileUpload(e.target.files, '/api/upload', 'documents')}
                     />
@@ -5177,6 +5177,30 @@ export default function LrsysPortal() {
                         }}
                       />
                     </label>
+                  </div>
+
+                  <div className="p-4 rounded-xl border border-red-500/30 bg-red-500/5 flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm font-semibold text-red-400">Reset Everything (Clear All Data)</div>
+                      <div className="text-xs text-muted-foreground">Permanently delete all declarations, ledger rows, and historical statistics.</div>
+                    </div>
+                    <Button
+                      variant="destructive"
+                      size="sm"
+                      onClick={async () => {
+                        if (!confirm('Are you sure? This will permanently delete ALL declarations AND ALL historical statistics!')) return;
+                        const res = await fetch('/api/records?resetAll=1', { method: 'DELETE' });
+                        if (res.ok) {
+                          showToast('All Data Reset', 'success', 'All declarations and statistics have been cleared.');
+                          await fetchRecords();
+                        } else {
+                          const d = await res.json().catch(() => ({}));
+                          showToast('Reset Failed', 'error', d.error || 'Failed to reset data');
+                        }
+                      }}
+                    >
+                      Reset Everything
+                    </Button>
                   </div>
                 </div>
               </div>

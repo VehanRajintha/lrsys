@@ -37,7 +37,7 @@ export async function POST(request: NextRequest) {
     const zipEntries = zip.getEntries();
     const extractedFiles: Array<{ filePath: string; originalName: string; fileHash: string; imageUrl?: string }> = [];
 
-    const allowedExtensions = ['.jpg', '.jpeg', '.png', '.webp', '.pdf'];
+    const allowedExtensions = ['.jpg', '.jpeg', '.png', '.webp', '.pdf', '.heic', '.heif'];
 
     const validEntries = zipEntries.filter((entry) => {
       if (entry.isDirectory) return false;
@@ -55,10 +55,23 @@ export async function POST(request: NextRequest) {
         batch.map(async (entry) => {
           const ext = path.extname(entry.entryName).toLowerCase();
           const cleanName = path.basename(entry.entryName);
-          const dataBuf = entry.getData();
+          let dataBuf = entry.getData();
+          let finalName = cleanName;
+          let mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.pdf' ? 'application/pdf' : 'image/jpeg';
+
+          if (ext === '.heic' || ext === '.heif') {
+            try {
+              const sharp = (await import('sharp')).default;
+              dataBuf = await sharp(dataBuf).jpeg({ quality: 92 }).toBuffer();
+              finalName = cleanName.replace(/\.(heic|heif)$/i, '.jpg');
+              mimeType = 'image/jpeg';
+            } catch {
+              mimeType = ext === '.heif' ? 'image/heif' : 'image/heic';
+            }
+          }
+
           const fileHash = crypto.createHash('md5').update(dataBuf).digest('hex');
-          const destName = `zip_${Date.now()}_${cleanName}`;
-          const mimeType = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : ext === '.pdf' ? 'application/pdf' : 'image/jpeg';
+          const destName = `zip_${Date.now()}_${finalName}`;
 
           const stored = await uploadDocumentFile(dataBuf, destName, mimeType);
           return {

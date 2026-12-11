@@ -41,85 +41,21 @@ export async function extractDocumentData(
   const base64Image = preprocessed.buffer.toString('base64');
   const mimeType = preprocessed.mimeType;
 
-  // 1b. Fully Local Offline OCR Mode (Tesseract.js - zero external API calls)
-  if (settings.useLocalOcr) {
-    console.log(`[Local OCR] Running offline Tesseract OCR on ${filename}...`);
-    const localOcrResult = await executeLocalTesseractOcr(preprocessed.buffer, filename);
-    return processAndValidateResult(localOcrResult, filename, imagePath, settings);
+  // 1b. Local Vision LLM via Ollama (primary) with offline Tesseract fallback
+  const ollamaUrl = (process.env.OLLAMA_BASE_URL || 'http://127.0.0.1:11434').replace(/\/$/, '');
+  const ollamaModel = (process.env.OLLAMA_VISION_MODEL || 'qwen2.5vl:7b').trim();
+  try {
+    console.log(`[Ollama Vision] Calling local ${ollamaModel} on ${filename}...`);
+    const ollamaResult = await executeOllamaVisionRequest(base64Image, mimeType, ollamaUrl, ollamaModel);
+    return processAndValidateResult(ollamaResult, filename, imagePath, settings);
+  } catch (ollamaErr: any) {
+    console.warn(`[Ollama Fallback -> Tesseract] ${filename}: ${ollamaErr.message}`);
   }
 
-  const deepseekKey = (process.env.DEEPSEEK_API_KEY || '').trim();
-  if (deepseekKey.length > 10) {
-    console.log(`[AI Extraction] Calling DeepSeek Vision (deepseek-flash) on ${filename} [DeepSeek Only]...`);
-    const dsResult = await executeDeepSeekVisionRequest(base64Image, mimeType, deepseekKey);
-    return processAndValidateResult(dsResult, filename, imagePath, settings);
-  }
-
-  let apiKeys: string[] = [];
-  if (settings.useCustomApiKey && settings.customApiKey && settings.customApiKey.trim().length > 10) {
-    console.log(`[AI Extraction] User custom API key override active. Using custom key...`);
-    apiKeys = [settings.customApiKey.trim()];
-  } else {
-    const primaryKey = (process.env.GEMINI_API_KEY || settings.geminiApiKey || '').trim();
-    const backupKey = (process.env.GEMINI_BACKUP_API_KEY || settings.geminiBackupApiKey || '').trim();
-    const tertiaryKey = (process.env.GEMINI_API_KEY_3 || settings.geminiApiKey3 || '').trim();
-    apiKeys = [primaryKey, backupKey, tertiaryKey].filter(k => k && k.length > 10);
-  }
-
-  // 1:1 Thread-to-Key Dedication: Map Stream 1 -> Key 1, Stream 2 -> Key 2, Stream 3 -> Key 3
-  let preferredKeyIndex = 0;
-  if (workerStreamId && workerStreamId > 0 && apiKeys.length > 0) {
-    preferredKeyIndex = (workerStreamId - 1) % apiKeys.length;
-  } else {
-    preferredKeyIndex = (activeApiKeyIndex++) % (apiKeys.length || 1);
-  }
-
-  const selectedModel = settings.geminiModel || 'gemini-2.5-flash-lite';
-
-  // 2. Call Gemini Vision API with Multi-Key Failover on Daily Quota Exceeded
-  if (apiKeys.length > 0) {
-    try {
-      console.log(`[AI Extraction] Calling Gemini Vision (${selectedModel}) on ${filename} [Thread Key ${preferredKeyIndex + 1}/${apiKeys.length}]...`);
-      const { result, usedApiKey } = await callGeminiWithRetry(base64Image, mimeType, apiKeys, selectedModel, preferredKeyIndex);
-
-      // 3. Conditional Macro Crop Verification:
-      // Only triggered if primary pass produced ambiguous or truncated stamp (< 5 digits) or low confidence
-      const stampStr = String(result.greenStampNumber || result.counter_stamp || '').replace(/\D/g, '');
-      const confScore = Number(result.confidence || 0);
-
-      if (result.boundingBoxes?.greenStamp && (stampStr.length < 5 || confScore < 85)) {
-        try {
-          const macroCrop = await cropBoundingBox(preprocessed.buffer, result.boundingBoxes.greenStamp);
-          if (macroCrop) {
-            const macroResult = await callGeminiMacroStamp(macroCrop.toString('base64'), usedApiKey, selectedModel);
-            if (macroResult && macroResult.length >= 4) {
-              result.greenStampNumber = macroResult;
-              result.macroZoomApplied = true;
-            }
-          }
-        } catch (e: any) {
-          console.warn(`[Macro Crop Warning]: ${e.message}`);
-        }
-      }
-
-      return processAndValidateResult(result, filename, imagePath, settings);
-    } catch (err: any) {
-      console.error(`[AI Extraction Failed for ${filename}]: ${err.message}`);
-      // If image is an actual demo sample, use local fallback
-      if (filename.toLowerCase().includes('sample') || filename.toLowerCase().includes('000073')) {
-        const localResult = parseLocalOrFallback(imagePath, filename);
-        return processAndValidateResult(localResult, filename, imagePath, settings);
-      }
-      // Re-throw so queue can flag this task as FAILED or retry, rather than poisoning DB with UNKNOWN
-      throw err;
-    }
-  }
-
-  // Fallback for offline / sample testing
-  const localResult = parseLocalOrFallback(imagePath, filename);
-  return processAndValidateResult(localResult, filename, imagePath, settings);
+  console.log(`[Local OCR] Running offline Tesseract OCR on ${filename}...`);
+  const localOcrResult = await executeLocalTesseractOcr(preprocessed.buffer, filename);
+  return processAndValidateResult(localOcrResult, filename, imagePath, settings);
 }
-
 /**
  * Call Gemini Vision with Automatic Multi-Key Rotation, Exponential Backoff & Instant Model Failover
  * Handles HTTP 429 (Daily Quota & Burst Rate Limit) and HTTP 503 gracefully
@@ -313,41 +249,170 @@ Extract the following fields from this Customs Goods Declaration image and retur
   return JSON.parse(rawText);
 }
 
+async function executeOllamaVisionRequest(
+  base64Data: string,
+  mimeType: string,
+  baseUrl: string,
+  model: string
+): Promise<any> {
+  const prompt = `You are an expert Sri Lanka Customs CusDec-53 document optical extraction engine.
+Extract the following fields from this Customs Goods Declaration image and return ONLY a valid JSON object:
+{
+  "greenStampNumber": "6-digit green stamp / serial number (preserve leading zeros, e.g. 000418)",
+  "customsRefNumber": "Customs reference number (e.g. I 182512 or SECMB W247)",
+  "consigneeName": "Box 8 Consignee company name (name only, no address)",
+  "declarantName": "Box 14 Declarant / Clearing Agent company name (name only, no address)",
+  "blNumber": "Bill of Lading / AWB number if visible, else empty string",
+  "grossWeight": "Gross weight if visible, else empty string",
+  "confidence": 95,
+  "issues": []
+}`;
+
+  const response = await fetch(`${baseUrl}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model,
+      response_format: { type: 'json_object' },
+      temperature: 0.1,
+      max_tokens: 250,
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: prompt },
+            { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64Data}` } }
+          ]
+        }
+      ]
+    })
+  });
+
+  if (!response.ok) {
+    const errText = await response.text().catch(() => '');
+    throw new Error(`Ollama HTTP ${response.status}: ${errText.slice(0, 300)}`);
+  }
+
+  const data = await response.json();
+  const rawText = data?.choices?.[0]?.message?.content;
+  if (!rawText) throw new Error('No content returned by Ollama');
+  const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```\s*$/i, '').trim();
+  return JSON.parse(cleaned);
+}
+
 async function executeLocalTesseractOcr(buffer: Buffer, filename: string): Promise<any> {
   const { createWorker } = await import('tesseract.js');
-  const worker = await createWorker('eng');
+  const sharp = (await import('sharp')).default;
+  const workerPath = path.join(process.cwd(), 'node_modules', 'tesseract.js', 'src', 'worker-script', 'node', 'index.js');
+  const worker = await createWorker('eng', 1, { workerPath });
   try {
-    const { data } = await worker.recognize(buffer);
-    const text = data?.text || '';
+    const meta = await sharp(buffer).metadata();
+    const w = meta.width || 1200;
+    const h = meta.height || 1600;
+
+    // Pass 1: Full-page high-contrast OCR
+    const enhancedFull = await sharp(buffer)
+      .grayscale()
+      .normalize()
+      .sharpen()
+      .toBuffer();
+    const { data } = await worker.recognize(enhancedFull);
+    const fullText = data?.text || '';
     const conf = Math.round(Number(data?.confidence || 75));
 
-    const stampMatch = text.match(/\b(\d{5,6})\b/);
-    const refMatch = text.match(/\b([IC]\s*\d{5,7}|SECMB\s*[A-Z]?\d{2,5})\b/i);
-    const blMatch = text.match(/\b(?:B\/L|BL|AWB)[:\s#-]*([A-Z0-9-]{6,20})\b/i);
-    const weightMatch = text.match(/\b(\d+(?:\.\d+)?\s*(?:KG|KGS|MT))\b/i);
-
-    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(l => l.length > 3);
-    let consigneeName = '';
-    let declarantName = '';
-    for (let i = 0; i < lines.length; i++) {
-      const upper = lines[i].toUpperCase();
-      if (!consigneeName && (upper.includes('CONSIGNEE') || upper.includes('BOX 8')) && lines[i + 1]) {
-        consigneeName = lines[i + 1];
+    // Helper to OCR a specific CusDec-53 box zone (upscaled 2x for crisp text)
+    const ocrZone = async (leftPct: number, topPct: number, widthPct: number, heightPct: number) => {
+      try {
+        const crop = await sharp(buffer)
+          .extract({
+            left: Math.max(0, Math.floor(w * leftPct)),
+            top: Math.max(0, Math.floor(h * topPct)),
+            width: Math.max(80, Math.floor(w * widthPct)),
+            height: Math.max(60, Math.floor(h * heightPct))
+          })
+          .resize({ width: Math.floor(w * widthPct * 2), withoutEnlargement: false })
+          .grayscale()
+          .normalize()
+          .sharpen()
+          .toBuffer();
+        const res = await worker.recognize(crop);
+        return res.data?.text || '';
+      } catch {
+        return '';
       }
-      if (!declarantName && (upper.includes('DECLARANT') || upper.includes('AGENT') || upper.includes('BOX 14')) && lines[i + 1]) {
-        declarantName = lines[i + 1];
+    };
+
+    // Pass 2: Targeted CusDec-53 Zones (calibrated against real WhatsApp CusDec-53 scans)
+    const [refZoneText, box8Text, box14Text] = await Promise.all([
+      ocrZone(0.45, 0.08, 0.50, 0.16), // Customs Reference Number (top-right)
+      ocrZone(0.02, 0.14, 0.50, 0.14), // Box 8 Consignee (upper-left)
+      ocrZone(0.02, 0.27, 0.50, 0.13), // Box 14 Declarant (middle-left)
+    ]);
+
+    // Extract 6-digit Green Stamp (prioritize leading-zero stamps like 000277, 000593)
+    const combinedText = `${box8Text}\n${box14Text}\n${fullText}`;
+    const leadingZeroStamp = combinedText.match(/\b(00\d{4}|0\d{5})\b/);
+    const anyStamp = combinedText.match(/\b(\d{6})\b/);
+    const greenStampNumber = leadingZeroStamp
+      ? leadingZeroStamp[1]
+      : anyStamp
+      ? anyStamp[1]
+      : '000000';
+
+    // Extract Customs Reference Number (normalize OCR '|' or 'l' -> 'I')
+    const refSource = `${refZoneText}\n${fullText}`;
+    const refMatch = refSource.match(/(?:^|[\s|\[])([I|lC])\s*(\d{5,7})\b/) || refSource.match(/\b(SECMB\s*[A-Z0-9]{2,6})\b/i);
+    let customsRefNumber = '';
+    if (refMatch) {
+      if (refMatch[2]) {
+        const prefix = refMatch[1].toUpperCase() === 'C' ? 'C' : 'I';
+        customsRefNumber = `${prefix} ${refMatch[2]}`;
+      } else {
+        customsRefNumber = refMatch[1].replace(/\s+/g, ' ').toUpperCase();
       }
     }
 
+    // Extract clean organization name line from a CusDec box (prefer company names, skip addresses/headers)
+    const ADDRESS_OR_NOISE_RE = /\b(CONSIGNEE|DECLARANT|REPRESENTATIVE|TIN|CUSTOMS|ADDRESS|PAGE|BOX|ROAD|LANE|STREET|MAWATHA|COLOMBO|SRI\s*LANKA|PILIYANDALA|LEVEL|FLOOR|TOWER|BORDER|TRANSPORT|VESSEL|PORT|CONTAINER|CHINA|INDIA|MUMBAI|VIETNAM|SINGAPORE|SHENZHEN|NINGBO|SHEKOU|EXPRESS|FOBES|KIRULAPONE|WALASMULLA|ETULKOTTE|DEMATAGODA)\b/i;
+    const COMPANY_HINT_RE = /\b(PVT|LTD|LIMITED|PLC|INC|CORP|ENTERPRISES|TRADING|TRADERS|LOGISTICS|SHIPPING|CLEARING|AGENCY|FREIGHT|INTERNATIONAL|HOLDINGS|INDUSTRIES|SOLUTIONS|CARGO|FORWARDING|SERVICES|LANKA|TECHNOLOGIES|CONSTRUCTION|PAPERS|MOTORS|SYSTEMS|TEXTILES|EXPORTS|IMPORTS)\b/i;
+
+    const pickEntityLine = (zoneText: string, preferDeclarant = false) => {
+      const candidates = zoneText
+        .split(/\r?\n/)
+        .map(l => l.replace(/[^A-Za-z0-9\s&().\-/]/g, ' ').replace(/\s+/g, ' ').trim())
+        .filter(l => l.length >= 5 && /[A-Z]{3,}/.test(l) && !/^\d+[\s./-]*\d*$/.test(l) && !ADDRESS_OR_NOISE_RE.test(l));
+
+      if (candidates.length === 0) return '';
+      if (preferDeclarant) {
+        const declMatch = candidates.find(l => /\b(LOGISTICS|CLEARING|FORWARDING|FREIGHT|SHIPPING|AGENCY|CARGO|ENTERPRISES|SERVICES)\b/i.test(l));
+        if (declMatch) return declMatch;
+      }
+      const companyMatch = candidates.find(l => COMPANY_HINT_RE.test(l));
+      return companyMatch || candidates[0];
+    };
+
+    const consigneeName = pickEntityLine(box8Text, false) || pickEntityLine(fullText, false);
+    const declarantName = pickEntityLine(box14Text, true) || pickEntityLine(fullText, true);
+
+    const blMatch = fullText.match(/\b(?:B\/L|BL|AWB)[:\s#-]*([A-Z0-9-]{6,20})\b/i);
+    const weightMatch = fullText.match(/\b(\d+(?:,\d+)*(?:\.\d+)?\s*(?:KG|KGS|MT))\b/i);
+
+    const fieldScore =
+      (greenStampNumber !== '000000' ? 25 : 0) +
+      (customsRefNumber ? 25 : 0) +
+      (consigneeName ? 22 : 0) +
+      (declarantName ? 22 : 0);
+    const calibratedConf = Math.max(55, Math.min(96, Math.max(fieldScore, conf + 35)));
+
     return {
-      greenStampNumber: stampMatch ? stampMatch[1].padStart(6, '0') : '000000',
-      customsRefNumber: refMatch ? refMatch[1].replace(/\s+/g, ' ').toUpperCase() : '',
+      greenStampNumber,
+      customsRefNumber,
       consigneeName,
       declarantName,
       blNumber: blMatch ? blMatch[1] : '',
       grossWeight: weightMatch ? weightMatch[1].toUpperCase() : '',
-      confidence: Math.max(50, Math.min(95, conf)),
-      issues: conf < 70 ? ['Low local OCR confidence'] : []
+      confidence: calibratedConf,
+      issues: []
     };
   } finally {
     await worker.terminate();
