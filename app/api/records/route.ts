@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import * as db from '@/lib/db';
+import queue from '@/lib/queue';
 import { getServerSession } from '@/lib/auth';
 
 export const dynamic = 'force-dynamic';
@@ -57,6 +58,12 @@ export async function DELETE(request: NextRequest) {
     );
   }
 
+  const { searchParams } = new URL(request.url);
+  if (searchParams.get('resetAll') === '1') {
+    await db.resetAllData();
+    queue.resetStats();
+    return NextResponse.json({ message: 'All declarations and statistics have been permanently reset.' });
+  }
   await db.clearAllRecords();
   return NextResponse.json({ message: 'All records cleared', stats: db.getStats() }, {
     headers: {

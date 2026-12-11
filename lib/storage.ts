@@ -125,6 +125,7 @@ export function getHostDiskStats(): DiskStats {
 export function isLocalStorageOnly(): boolean {
   return process.env.STORAGE_PROVIDER === 'local' ||
          process.env.STORAGE_MODE === 'local' ||
+         process.env.LOCAL_STORAGE_ONLY === 'true' ||
          !isSupabaseConfigured();
 }
 

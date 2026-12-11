@@ -1,7 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  serverExternalPackages: ['sharp', 'exceljs'],
+  serverExternalPackages: ['sharp', 'exceljs', 'tesseract.js'],
   experimental: {
     serverActions: {
       bodySizeLimit: '100mb',
