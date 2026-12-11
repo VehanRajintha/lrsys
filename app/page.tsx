@@ -5160,14 +5160,29 @@ export default function LrsysPortal() {
                           try {
                             const text = await file.text();
                             const parsed = JSON.parse(text);
-                            const res = await fetch('/api/backup', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify(parsed),
-                            });
-                            const data = await res.json();
-                            if (!res.ok) throw new Error(data.error || 'Restore failed');
-                            setToasts(prev => [...prev.slice(-3), { id: Date.now().toString(), type: 'success', message: `Restored ${data.restoredRecords} declarations and ${data.restoredStatisticsRecords} historical stats records.` }]);
+                            const allRecords = Array.isArray(parsed.records) ? parsed.records : [];
+                            const allStats = Array.isArray(parsed.statisticsRecords) ? parsed.statisticsRecords : [];
+                            const CHUNK = 250;
+                            let totalRecs = 0;
+                            let totalStats = 0;
+                            const totalSteps = Math.max(1, Math.ceil(allRecords.length / CHUNK), Math.ceil(allStats.length / CHUNK));
+                            for (let i = 0; i < totalSteps; i++) {
+                              const chunkPayload = {
+                                records: allRecords.slice(i * CHUNK, (i + 1) * CHUNK),
+                                statisticsRecords: allStats.slice(i * CHUNK, (i + 1) * CHUNK),
+                              };
+                              const res = await fetch('/api/backup', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify(chunkPayload),
+                              });
+                              const raw = await res.text();
+                              const data = raw ? JSON.parse(raw) : {};
+                              if (!res.ok) throw new Error(data.error || `Restore failed (HTTP ${res.status})`);
+                              totalRecs += Number(data.restoredRecords || 0);
+                              totalStats += Number(data.restoredStatisticsRecords || 0);
+                            }
+                            setToasts(prev => [...prev.slice(-3), { id: Date.now().toString(), type: 'success', message: `Restored ${totalRecs} declarations and ${totalStats} historical stats records.` }]);
                             fetchRecords();
                           } catch (err: any) {
                             setToasts(prev => [...prev.slice(-3), { id: Date.now().toString(), type: 'error', message: err?.message || 'Failed to restore backup' }]);
