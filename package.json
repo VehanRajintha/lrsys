@@ -41,7 +41,8 @@
     "react-dom": "^19.0.0",
     "react-resizable-panels": "^2.1.9",
     "sharp": "^0.33.5",
-    "tailwind-merge": "^3.7.0"
+    "tailwind-merge": "^3.7.0",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@netlify/plugin-nextjs": "^5.16.5",
