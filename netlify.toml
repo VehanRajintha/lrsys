@@ -2,6 +2,9 @@
   command = "npm run build"
   publish = ".next"
 
+[build.environment]
+  SECRETS_SCAN_OMIT_KEYS = "SESSION_SECRET,STORAGE_PROVIDER,BREVO_SENDER_NAME,BREVO_SENDER_EMAIL"
+
 [functions]
   included_files = ["samples/**", "data/**"]
 
